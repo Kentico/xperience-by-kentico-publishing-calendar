@@ -11,13 +11,7 @@ import {
   Spinner,
   type TestId,
 } from "@kentico/xperience-admin-components";
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgendaView } from "./AgendaView";
 import {
   type CalendarData,

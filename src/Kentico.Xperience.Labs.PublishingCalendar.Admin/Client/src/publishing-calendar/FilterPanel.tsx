@@ -6,7 +6,7 @@ import {
   Paper,
   type TestId,
 } from "@kentico/xperience-admin-components";
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   type CalendarFilters,
   type PublishingStatus,

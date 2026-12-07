@@ -1,5 +1,5 @@
 import { Icon } from "@kentico/xperience-admin-components";
-import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   type CalendarData,
   type PublishingStatus,

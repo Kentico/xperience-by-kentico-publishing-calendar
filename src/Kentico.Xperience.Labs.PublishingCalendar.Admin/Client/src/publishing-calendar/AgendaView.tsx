@@ -5,7 +5,6 @@ import {
   Icon,
   type TestId,
 } from "@kentico/xperience-admin-components";
-import React from "react";
 import {
   type CalendarData,
   type PublishingCalendarEvent,
