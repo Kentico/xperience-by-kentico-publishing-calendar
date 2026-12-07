@@ -15,14 +15,9 @@
     <GUID>87fb6822-3c7a-4207-a03f-e8d20d850ab2</GUID>
     <ObjectType>cms.user</ObjectType>
   </ContentItemLanguageMetadataCreatedByUserID>
-  <ContentItemLanguageMetadataCreatedWhen>2026-11-18 18:40:51Z</ContentItemLanguageMetadataCreatedWhen>
+  <ContentItemLanguageMetadataCreatedWhen>2026-11-09 20:07:00Z</ContentItemLanguageMetadataCreatedWhen>
   <ContentItemLanguageMetadataDisplayName>Portland</ContentItemLanguageMetadataDisplayName>
   <ContentItemLanguageMetadataGUID>c387be42-b0e4-4389-8501-0ac904e6c800</ContentItemLanguageMetadataGUID>
   <ContentItemLanguageMetadataHasImageAsset>False</ContentItemLanguageMetadataHasImageAsset>
   <ContentItemLanguageMetadataLatestVersionStatus>2</ContentItemLanguageMetadataLatestVersionStatus>
-  <ContentItemLanguageMetadataModifiedByUserID>
-    <CodeName>kentico-system-service</CodeName>
-    <GUID>87fb6822-3c7a-4207-a03f-e8d20d850ab2</GUID>
-    <ObjectType>cms.user</ObjectType>
-  </ContentItemLanguageMetadataModifiedByUserID>
 </cms.contentitemlanguagemetadata>

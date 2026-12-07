@@ -20,11 +20,6 @@
   <ContentItemLanguageMetadataGUID>1a36a647-1849-4a5d-b738-9a03020d27f1</ContentItemLanguageMetadataGUID>
   <ContentItemLanguageMetadataHasImageAsset>False</ContentItemLanguageMetadataHasImageAsset>
   <ContentItemLanguageMetadataLatestVersionStatus>2</ContentItemLanguageMetadataLatestVersionStatus>
-  <ContentItemLanguageMetadataModifiedByUserID>
-    <CodeName>administrator</CodeName>
-    <GUID>6415b8ce-8072-4bcd-8e48-9d7178b826b7</GUID>
-    <ObjectType>cms.user</ObjectType>
-  </ContentItemLanguageMetadataModifiedByUserID>
   <ContentItemTags>
     <cms.contentitemtag>
       <ContentItemTagContentItemLanguageMetadataID>

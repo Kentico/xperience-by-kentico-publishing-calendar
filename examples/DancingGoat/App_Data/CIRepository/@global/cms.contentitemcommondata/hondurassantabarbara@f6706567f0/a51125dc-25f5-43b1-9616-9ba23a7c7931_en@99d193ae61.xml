@@ -16,7 +16,7 @@
   <ContentItemCommonDataFirstPublishedWhen>2026-11-18 18:40:25Z</ContentItemCommonDataFirstPublishedWhen>
   <ContentItemCommonDataGUID>a51125dc-25f5-43b1-9616-9ba23a7c7931</ContentItemCommonDataGUID>
   <ContentItemCommonDataIsLatest>True</ContentItemCommonDataIsLatest>
-  <ContentItemCommonDataLastPublishedWhen>2026-11-18 18:40:25Z</ContentItemCommonDataLastPublishedWhen>
+  <ContentItemCommonDataLastPublishedWhen>2026-12-07 20:46:27Z</ContentItemCommonDataLastPublishedWhen>
   <ContentItemCommonDataVersionStatus>2</ContentItemCommonDataVersionStatus>
   <ProductFieldCategory>
     <![CDATA[[{"Identifier":"cfe8a882-9424-4d03-81a6-a941fd559cde"}]]]>
@@ -35,7 +35,7 @@
   <ContentItemReferences>
     <cms.contentitemreference>
       <ContentItemReferenceGroupGUID>af37d29a-2fc8-4ead-82ef-d5ec6998f910</ContentItemReferenceGroupGUID>
-      <ContentItemReferenceGUID>a960b47d-b3b2-427f-b65b-b743b0510368</ContentItemReferenceGUID>
+      <ContentItemReferenceGUID>13dc7927-34e8-4c65-bb07-9a987508286b</ContentItemReferenceGUID>
       <ContentItemReferenceSourceCommonDataID>
         <GUID>a51125dc-25f5-43b1-9616-9ba23a7c7931</GUID>
         <ObjectType>cms.contentitemcommondata</ObjectType>

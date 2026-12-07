@@ -15,16 +15,11 @@
     <GUID>87fb6822-3c7a-4207-a03f-e8d20d850ab2</GUID>
     <ObjectType>cms.user</ObjectType>
   </ContentItemLanguageMetadataCreatedByUserID>
-  <ContentItemLanguageMetadataCreatedWhen>2026-11-18 18:40:25Z</ContentItemLanguageMetadataCreatedWhen>
+  <ContentItemLanguageMetadataCreatedWhen>2026-10-02 14:32:00Z</ContentItemLanguageMetadataCreatedWhen>
   <ContentItemLanguageMetadataDisplayName>Honduras Santa Barbara</ContentItemLanguageMetadataDisplayName>
   <ContentItemLanguageMetadataGUID>8a86d96c-46ec-432c-b1de-d9e4b851ba88</ContentItemLanguageMetadataGUID>
   <ContentItemLanguageMetadataHasImageAsset>False</ContentItemLanguageMetadataHasImageAsset>
   <ContentItemLanguageMetadataLatestVersionStatus>2</ContentItemLanguageMetadataLatestVersionStatus>
-  <ContentItemLanguageMetadataModifiedByUserID>
-    <CodeName>kentico-system-service</CodeName>
-    <GUID>87fb6822-3c7a-4207-a03f-e8d20d850ab2</GUID>
-    <ObjectType>cms.user</ObjectType>
-  </ContentItemLanguageMetadataModifiedByUserID>
   <ContentItemTags>
     <cms.contentitemtag>
       <ContentItemTagContentItemLanguageMetadataID>

@@ -287,6 +287,24 @@ export class PublishingCalendarPage {
     );
   }
 
+  /**
+   * Sizes the month grid so every week row is `rowHeight` px tall. Row height otherwise depends on the
+   * viewport and on how many weeks the month spans (4 to 6), so tests of cell layout set it.
+   */
+  async setMonthRowHeight(rowHeight: number): Promise<void> {
+    const weeks = (await this.monthDays().count()) / 7;
+    await this.page.addStyleTag({
+      content: `.publishing-calendar__month-days { flex: none; height: ${weeks * rowHeight}px; }`,
+    });
+  }
+
+  /** Month cells without status badges: clicking anywhere in them selects only the day. */
+  emptyMonthDays(): Locator {
+    return this.monthDays().filter({
+      hasNot: this.page.getByTestId("publishing-calendar-day-status-count"),
+    });
+  }
+
   /** Total count badges of compact month cells. */
   dayTotalCounts(): Locator {
     return this.page.getByTestId("publishing-calendar-day-total-count");

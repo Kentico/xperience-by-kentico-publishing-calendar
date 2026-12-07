@@ -19,10 +19,5 @@
   <ContentItemLanguageMetadataDisplayName>Mazzer Super Jolly DR</ContentItemLanguageMetadataDisplayName>
   <ContentItemLanguageMetadataGUID>06fbe81c-a4a7-49af-8631-99fbd341b54d</ContentItemLanguageMetadataGUID>
   <ContentItemLanguageMetadataHasImageAsset>False</ContentItemLanguageMetadataHasImageAsset>
-  <ContentItemLanguageMetadataLatestVersionStatus>2</ContentItemLanguageMetadataLatestVersionStatus>
-  <ContentItemLanguageMetadataModifiedByUserID>
-    <CodeName>kentico-system-service</CodeName>
-    <GUID>87fb6822-3c7a-4207-a03f-e8d20d850ab2</GUID>
-    <ObjectType>cms.user</ObjectType>
-  </ContentItemLanguageMetadataModifiedByUserID>
+  <ContentItemLanguageMetadataLatestVersionStatus>3</ContentItemLanguageMetadataLatestVersionStatus>
 </cms.contentitemlanguagemetadata>

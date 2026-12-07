@@ -13,12 +13,12 @@
   <ContentItemCommonDataFirstPublishedWhen>2025-03-25 09:46:01Z</ContentItemCommonDataFirstPublishedWhen>
   <ContentItemCommonDataGUID>bb8b064b-d7bd-4532-a1f7-e5a45a9646d2</ContentItemCommonDataGUID>
   <ContentItemCommonDataIsLatest>True</ContentItemCommonDataIsLatest>
-  <ContentItemCommonDataLastPublishedWhen>2026-07-15 13:34:45Z</ContentItemCommonDataLastPublishedWhen>
-  <ContentItemCommonDataVersionStatus>2</ContentItemCommonDataVersionStatus>
+  <ContentItemCommonDataLastPublishedWhen>2026-11-18 19:02:36Z</ContentItemCommonDataLastPublishedWhen>
+  <ContentItemCommonDataVersionStatus>3</ContentItemCommonDataVersionStatus>
   <ContentItemReferences>
     <cms.contentitemreference>
       <ContentItemReferenceGroupGUID>a266f250-8c59-46ff-ad68-ca57a3b4ed86</ContentItemReferenceGroupGUID>
-      <ContentItemReferenceGUID>ec586a6c-1150-4918-9f27-49bc62729c8b</ContentItemReferenceGUID>
+      <ContentItemReferenceGUID>6ab32998-c966-4168-ad97-6fafa43ba94b</ContentItemReferenceGUID>
       <ContentItemReferenceSourceCommonDataID>
         <GUID>bb8b064b-d7bd-4532-a1f7-e5a45a9646d2</GUID>
         <ObjectType>cms.contentitemcommondata</ObjectType>

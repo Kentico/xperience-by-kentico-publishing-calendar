@@ -13,6 +13,8 @@ Playwright (TypeScript) tests against a running DancingGoat site: the live site 
 
 Page objects (`admin/*Page.ts`) hold selectors for UI this repository does not own, so an Xperience update that changes markup is fixed in one place.
 
+Tests have a three-minute timeout so administration readiness and sign-in waits can finish before the remaining steps. Screenshot tests have a separate ten-minute timeout.
+
 ## Requirements
 
 - A DancingGoat database with an Xperience **license**: `./scripts/Initialize-Database.ps1 -LicenseFile <path>` (see `docs/Contributing-Setup.md`). Without a license the live site returns 500 and the administration hides custom applications.
@@ -42,7 +44,7 @@ Before a commit: `npm run format`, `npm run lint`, `npm run typecheck`. CI runs 
 
 ## CI
 
-The `e2e` job in `.github/workflows/ci.yml` runs SQL Server and Mailpit service containers, builds in Release, creates the database with `scripts/Initialize-Database.ps1` (restoring the committed CI repository) (admin client embedded, no Proxy mode), and runs DancingGoat with `ASPNETCORE_ENVIRONMENT=CI` (`examples/DancingGoat/appsettings.CI.json`). It needs the license key in the `XPERIENCE_LICENSE_KEY` secret – as a repository secret, and as a Dependabot secret for Dependabot PRs. Without it the job's steps are skipped, as for PRs from forks. The HTML report is uploaded as the `playwright-report` artifact.
+The `e2e` job in `.github/workflows/ci.yml` runs SQL Server and Mailpit service containers, builds in Release, creates the database with `scripts/Initialize-Database.ps1` (restoring the committed CI repository, with Continuous Integration left off: `-NoContinuousIntegration`) (admin client embedded, no Proxy mode), and runs DancingGoat with `ASPNETCORE_ENVIRONMENT=CI` (`examples/DancingGoat/appsettings.CI.json`). It needs the license key in the `XPERIENCE_LICENSE_KEY` secret – as an Actions secret, and as a Dependabot secret for Dependabot PRs. The Kentico organization manages both for its repositories; other repositories add them as repository secrets. Without it the job's steps are skipped, as for PRs from forks. The HTML report is uploaded as the `playwright-report` artifact.
 
 ## Configuration
 
