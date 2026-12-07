@@ -20,11 +20,6 @@
   <ContentItemLanguageMetadataGUID>4ba8e0f2-372f-4812-9197-0c2c369f93ff</ContentItemLanguageMetadataGUID>
   <ContentItemLanguageMetadataHasImageAsset>True</ContentItemLanguageMetadataHasImageAsset>
   <ContentItemLanguageMetadataLatestVersionStatus>2</ContentItemLanguageMetadataLatestVersionStatus>
-  <ContentItemLanguageMetadataModifiedByUserID>
-    <CodeName>kentico-system-service</CodeName>
-    <GUID>87fb6822-3c7a-4207-a03f-e8d20d850ab2</GUID>
-    <ObjectType>cms.user</ObjectType>
-  </ContentItemLanguageMetadataModifiedByUserID>
   <ContentItemTags>
     <cms.contentitemtag>
       <ContentItemTagContentItemLanguageMetadataID>

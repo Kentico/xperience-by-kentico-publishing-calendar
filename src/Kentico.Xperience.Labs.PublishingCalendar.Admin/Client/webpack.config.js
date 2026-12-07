@@ -75,6 +75,10 @@ function buildConfig(baseConfig, opts, argv, certPaths) {
           exclude: [/node_modules/],
           loader: "babel-loader",
         },
+        {
+          test: /\.css$/i,
+          use: ["style-loader", "css-loader"],
+        },
       ],
     },
     output: {
@@ -90,7 +94,7 @@ function buildConfig(baseConfig, opts, argv, certPaths) {
     // Required when running the admin client module in 'Proxy' mode.
     // Must match CMSAdminClientModuleSettings in examples/DancingGoat/appsettings.Development.json
     devServer: {
-      port: 3086,
+      port: 3214,
       server: certPaths
         ? {
             type: "https",

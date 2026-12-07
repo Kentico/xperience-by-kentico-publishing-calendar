@@ -238,9 +238,13 @@ test.describe("publishing calendar", () => {
     const calendar = new PublishingCalendarPage(page);
     await calendar.open();
 
-    const cell = calendar.monthDays().nth(10);
+    // An empty day, clicked off its day number: any month, whichever days the demo data fills
+    const cell = calendar.emptyMonthDays().first();
     const day = (await cell.getAttribute("data-date")) ?? "";
-    await cell.click({ position: { x: 4, y: 40 } });
+    const box = await cell.boundingBox();
+    await cell.click({
+      position: { x: 8, y: (box?.height ?? 0) - 8 },
+    });
 
     await expect(cell).toHaveAttribute("aria-selected", "true");
     await expect(calendar.dayAgenda()).toHaveAttribute("data-date", day);
@@ -522,9 +526,17 @@ test.describe("publishing calendar compact month cells", () => {
       page,
     }) => {
       const calendar = new PublishingCalendarPage(page);
-      await calendar.open();
+      await calendar.openWithItems();
+      // Rows too short for a day number and a status badge (24 + 4 + 22 px), in any month
+      await calendar.setMonthRowHeight(44);
 
-      const cell = calendar.compactDays().first();
+      // A compact cell with several statuses, so the total adds up more than one badge
+      const cell = calendar
+        .compactDays()
+        .filter({
+          has: page.getByTestId("publishing-calendar-day-status-count").nth(1),
+        })
+        .first();
       await expect(cell).toBeVisible();
       expect(await calendar.overflowingMonthDays()).toEqual([]);
 
