@@ -7,7 +7,7 @@ import {
   type IconName,
   type TestId,
 } from "@kentico/xperience-admin-components";
-import React, { type ReactNode, useId } from "react";
+import { type ReactNode, useId } from "react";
 
 export interface FilterOption {
   id: number;

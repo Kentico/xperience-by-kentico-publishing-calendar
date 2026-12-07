@@ -9,7 +9,7 @@ import {
   LinkButton,
   type TestId,
 } from "@kentico/xperience-admin-components";
-import React, { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   type ItemGroup,
   type PublishingCalendarEvent,
@@ -180,7 +180,7 @@ const DetailRow = ({
 }: {
   icon: IconName;
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) => (
   <div className="publishing-calendar__detail-row">
     <dt>

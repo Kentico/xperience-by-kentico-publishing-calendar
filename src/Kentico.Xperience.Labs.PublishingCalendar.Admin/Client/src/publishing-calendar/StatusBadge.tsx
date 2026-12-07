@@ -3,7 +3,6 @@ import {
   SimpleStatusDefault,
   SimpleStatusSize,
 } from "@kentico/xperience-admin-components";
-import React from "react";
 import {
   type PublishingCalendarEvent,
   getStatusIcon,
