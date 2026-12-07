@@ -33,13 +33,6 @@ public partial class AiScope : ComponentBase
 
 
     /// <summary>
-    /// Position of the label relative to the field. Defaults to <see cref="AiLabelPosition.Before"/>.
-    /// </summary>
-    [Parameter]
-    public AiLabelPosition LabelPosition { get; set; } = AiLabelPosition.Before;
-
-
-    /// <summary>
     /// The wrapped field.
     /// </summary>
     [Parameter]
