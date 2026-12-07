@@ -30,7 +30,7 @@ Limitations:
 
 | Xperience Version | Library Version |
 | ----------------- | --------------- |
-| >= 31.10.3        | 1.0.0           |
+| >= 31.11.0        | 1.0.0           |
 
 ### Dependencies
 
