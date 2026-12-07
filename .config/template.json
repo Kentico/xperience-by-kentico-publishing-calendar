@@ -1,0 +1,22 @@
+{
+  "template": "Kentico/repo-template-xperience",
+  "version": "v1.2.3",
+  "commit": "87f2d840c8e6057869332d52c6280dbae8c6df4e",
+  "setup": {
+    "family": "Labs",
+    "name": "PublishingCalendar",
+    "displayName": "Publishing Calendar",
+    "example": false,
+    "noAdmin": false,
+    "gitHubOrg": "Kentico",
+    "repoSlug": "xperience-by-kentico-publishing-calendar",
+    "author": null
+  },
+  "skipped": [
+    {
+      "release": "v1.2.2",
+      "change": "README badges on separate lines",
+      "reason": "cosmetic; README already has only the Labs and CI badges"
+    }
+  ]
+}

@@ -12,12 +12,29 @@ The exact .NET SDK version in `global.json`
 
 - <https://dotnet.microsoft.com/en-us/download/dotnet/10.0>
 - The version is pinned (`rollForward: disable`) because the committed NuGet lock files depend on it. To move to a newer SDK, change `global.json` and run `dotnet restore --force-evaluate`, then commit both.
+- Central package transitive pinning is enabled only for `examples/` and `tests/`, so security pins apply to projects run here without adding transitive dependencies to published libraries in `src/`. Their lock files still record the resolved dependencies.
 
 ### Node.js Runtime
 
 - [Node.js](https://nodejs.org/en/download) LTS or newer
 - [NVM for Windows](https://github.com/coreybutler/nvm-windows) or [NVM for macOS](https://github.com/nvm-sh/nvm) to manage multiple installed versions of Node.js
 - See `engines` in `src/Kentico.Xperience.Labs.PublishingCalendar.Admin/Client/package.json` for specific version requirements
+
+### Aspire CLI
+
+- [Aspire CLI](https://aspire.dev/get-started/install-cli/): runs the sample site with its dev servers ([Run with Aspire](#run-with-aspire)) and the `aspire` MCP server AI agents use. Without it, run `dotnet run --project examples/DancingGoat`.
+
+### GitHub CLI
+
+- [GitHub CLI](https://cli.github.com/), authenticated with access to the repository; used by repository checks and the `create-pull-request` and `update-template` skills
+
+#### Minimum package age
+
+Each npm folder's `.npmrc` sets `min-release-age=3`: npm resolves only versions published at least 3 days ago, so a compromised or broken release is usually caught and pulled first. Dependabot version updates wait the same 3 days (`cooldown` in `.github/dependabot.yml`).
+
+Dependabot security updates skip both, so a merged security fix can lock a version newer than 3 days. `npm ci` and `npm install` still work. `npm update`, or an install that re-resolves that package, fails with `notarget`. Wait until the version is 3 days old, or add the package to `min-release-age-exclude` in that `.npmrc` and remove it again once it is.
+
+The admin client `.npmrc` excludes `@kentico/*` permanently: those versions change only through the `update-xperience` skill, which takes a new Xperience release on the day it ships (Dependabot ignores them).
 
 ### Database
 
@@ -97,9 +114,78 @@ With DancingGoat running, refresh with either:
 
 Both call `POST /api/demo-data/refresh` (`examples/DancingGoat/DemoData`), available only in the Development and CI environments, from the local machine, with an `X-Demo-Data-Refresh` header. The refresh changes the database only: CI repository serialization and content versioning are suspended while it runs, so `App_Data/CIRepository` stays unchanged. The e2e tests run it first (the `demo-data` Playwright project), locally and in CI.
 
+### HTTPS
+
+DancingGoat runs over HTTP by default. When a sample or library needs HTTPS (for example, OAuth sign-in):
+
+1. Trust the ASP.NET Core development certificate once: `dotnet dev-certs https --trust`.
+2. `examples/DancingGoat/Properties/launchSettings.json`: put an `https://localhost:<port>` URL first in `applicationUrl` (the e2e tests use the first URL).
+3. Update other URLs that name the HTTP site, such as `MANAGEMENT_API_URL` in `.mcp.json`.
+
+The admin client dev server must use HTTPS whenever DancingGoat does. Add `"UseSSL": true` to the `CMSAdminClientModuleSettings` Proxy entry in `examples/DancingGoat/appsettings.Development.json`. `aspire run` reads it and starts the dev server over HTTPS (`ADMIN_CLIENT_HTTPS=true`). Without Aspire, set the variable yourself:
+
+```powershell
+$env:ADMIN_CLIENT_HTTPS = 'true'; npm start
+```
+
+With `ADMIN_CLIENT_HTTPS=true`, `webpack.config.js` exports the development certificate as PEM files to `%APPDATA%\ASP.NET\https` (`~/.aspnet/https`) on first start. Over HTTP it creates no certificate.
+
 ### End-to-end tests
 
 Playwright tests for the live site and the administration live in `tests/e2e`; they need a licensed database. See [`tests/e2e/README.md`](../tests/e2e/README.md).
+
+## Custom object types
+
+A library that stores data in custom [object types](https://docs.kentico.com/documentation/developers-and-admins/customization/object-types) ships their generated `*Info` classes. Sites that install it must not generate the same classes again: the copies would register the same object types a second time.
+
+The code generator (`--kxp-codegen --type Classes`) skips every class whose **module** code name starts with `CMS` (any case, no dot needed), unless `CMSDevelopmentMode` is `true`. So:
+
+- Put the library's classes in a module whose code name starts with `CMS.`. The library creates the module and classes in code (an installer that runs at startup).
+- Class code names do not affect this filter. Never start them with `CMS`.
+- A `CMS` module is a system module: read-only in the administration, and its classes are hidden outside development mode. Manage the data through the library's own UI or API.
+- Keep the module code name once released: the installer finds the existing module by it.
+
+### Names
+
+| Family | Module code name | Module display name | Class code names |
+| --- | --- | --- | --- |
+| Labs | `CMS.Labs.PublishingCalendar` | `Kentico Labs - Publishing Calendar` | `KenticoLabsPublishingCalendar.<Entity>` |
+
+The class code name sets the object type (the code name in lowercase) and the table (`KenticoLabsPublishingCalendar_<Entity>`). One class namespace per library keeps `--include` exact.
+
+### Generate the library's classes
+
+Stop DancingGoat first (`dotnet run` builds it), then from the repository root:
+
+```powershell
+./scripts/Update-ObjectTypeClasses.ps1
+```
+
+The script runs DancingGoat's code generator in development mode:
+
+```powershell
+dotnet run -- --kxp-codegen --type Classes --include "KenticoLabsPublishingCalendar.*" --namespace "Kentico.Xperience.Labs.PublishingCalendar" --location "../../src/Kentico.Xperience.Labs.PublishingCalendar/Classes/{name}" --with-provider-class False --skip-confirmation
+```
+
+- `--include`: required. Development mode turns off the filter for every system module, so without it the generator writes all Xperience system classes (about 150) to the library.
+- `--namespace`: required. The default C# namespace is the module code name (`CMS.Labs.PublishingCalendar`).
+- `CMSDevelopmentMode` is set for the generator process only (environment variable). Do not add it to `appsettings*.json`: DancingGoat should run like a site that installed the library.
+- `--with-provider-class False` (the default, stated explicitly): no dedicated `*InfoProvider` classes. Use the generic `IInfoProvider<TInfo>` ([database table API](https://docs.kentico.com/documentation/developers-and-admins/api/database-table-api#generic-provider-class-iinfoprovidertinfo)); customize it with `InfoProviderDecorator<TInfo>`, not a provider subclass.
+- In development mode the generator writes classes and interfaces without `partial`; the script adds it back. Running the command by hand needs the same fix.
+- Regenerating overwrites `*.generated.cs`. Put `TYPEINFO` changes in a partial class ([object type configuration](https://docs.kentico.com/documentation/developers-and-admins/customization/object-types/object-type-configuration#configure-object-types-in-a-partial-class)).
+
+### DancingGoat's own classes
+
+DancingGoat's content types, forms, and any object types it adds for itself are generated without development mode, into DancingGoat (see `examples/DancingGoat/AGENTS.md`), never into `src/`. Development mode does not change which content types or forms are generated. Object types for DancingGoat alone go in a module whose code name does not start with `CMS` (for example `DancingGoat.<Feature>`).
+
+## Configuration
+
+The library reads its settings from one root section in the site's `appsettings.json`, bound to an options class:
+
+- Root key: `KenticoLabsPublishingCalendar` (Kentico Labs: `KenticoLabs<ExtensionName>`)
+- Put every setting of the library under it; add no other root keys.
+- Keep the key once released: sites that installed the library depend on it.
+- List the settings in `docs/Usage-Guide.md`.
 
 ## Development Workflow
 
@@ -127,6 +213,28 @@ Playwright tests for the live site and the administration live in `tests/e2e`; t
      filled from git diff and CI evidence instead of writing the description by hand.
 
 1. This repository uses `lf` line endings for text files. EditorConfig and Git enforce this on all platforms; no Git line-ending override is needed.
+
+## Merging pull requests
+
+Merge with **Merge when ready**, which adds the pull request to the merge queue. The CI workflow runs for `merge_group` events: each queued pull request is tested on top of `main` and the pull requests ahead of it, so open pull requests (for example several Dependabot updates) don't need updating and a new CI run after every merge.
+
+## Repository settings
+
+Set once by a repository admin. Required for repositories in the Kentico organization; recommended for others. Check them with `./scripts/Test-RepositorySettings.ps1` (GitHub CLI authenticated as an admin; see Required Software); it exits 1 while one fails.
+
+- `.github/CODEOWNERS` has a `* @<owner>` line, and GitHub resolves the owner (no errors under the file on GitHub)
+- the owner team has the **Admin** role (**Settings** → **Collaborators and teams**)
+- no outside collaborators added directly; access goes through teams
+- **Settings** → **General** → **Automatically delete head branches**: on
+- rulesets for `main`, imported from `.github/rulesets` (**Settings** → **Rules** → **Rulesets** → **New ruleset** → **Import a ruleset**):
+  - `protect-main.json`: blocks deleting `main` and force pushes, and sets pull-request requirements: no review or Copilot requirements, squash only. Every change to `main` goes through a pull request.
+  - `merge-queue.json`: requires **Build and Test** and **E2E Tests** (branches need not be up to date) and the squash-only merge queue.
+  - Repository admins can bypass both rulesets only when merging a pull request; nobody can push or force push to `main` directly.
+- `XPERIENCE_LICENSE_KEY` Actions and Dependabot secrets: managed by the Kentico organization; delete any repository-level secret of that name, which would override them.
+- **Settings** → **Advanced Security**:
+  - **Dependency graph**: on, with manifests found (**Insights** → **Dependency graph**)
+  - **Dependabot alerts**: on, with the rule that dismisses low-impact alerts for development dependencies (**Dependabot auto-triage rules**)
+  - **Dependabot security updates** and **Grouped security updates**: on
 
 ## Releasing
 
