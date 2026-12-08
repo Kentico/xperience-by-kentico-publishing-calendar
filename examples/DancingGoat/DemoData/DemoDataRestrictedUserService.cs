@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using CMS.Base;
 using CMS.ContentEngine;
+using CMS.ContentWorkflowEngine;
 using CMS.DataEngine;
 using CMS.Helpers;
 using CMS.Membership;
@@ -23,7 +24,9 @@ namespace DancingGoat.DemoData;
 /// Creates (or resets) a non-administrator role and user for the publishing calendar permission e2e tests:
 /// the calendar application, the website channel with <c>View</c> only (pages need page permissions), page
 /// permissions <c>Display</c> + <c>Read</c> on the channel root, Content hub <c>View</c> in two workspaces, no email
-/// channel. One page breaks permission inheritance and denies the role, so it is hidden.
+/// channel. One page breaks permission inheritance and denies the role, so it is hidden. The role works in the
+/// "Ready for review" step of the Article review workflow; page <c>Update</c> on the channel root is off until
+/// <see cref="SetPageUpdate"/> turns it on ("Waiting on my review" needs both).
 /// Runtime state only: Continuous Integration serialization is suspended, so <c>App_Data/CIRepository</c> does not change.
 /// </summary>
 public sealed class DemoDataRestrictedUserService
@@ -41,6 +44,10 @@ public sealed class DemoDataRestrictedUserService
     /// <summary>Workspaces with Content hub <c>View</c>: two of four, so the calendar lists them under the content hub option.</summary>
     private static readonly string[] visibleWorkspaces = ["DancingGoat.DancingGoatEvents", "DancingGoat.DancingGoatLtd"];
 
+    /// <summary>Workflow step the role works in (step role), for "Waiting on my review".</summary>
+    private const string REVIEW_WORKFLOW_NAME = "DancingGoat.ArticleReview";
+    private const string REVIEW_STEP_NAME = "DancingGoat.ReadyForReview";
+
     private const string ADMINISTRATOR_USER_NAME = "administrator";
 
     /// <summary>Role description prefix that records the denied page, so the next run restores its inheritance first.</summary>
@@ -57,6 +64,9 @@ public sealed class DemoDataRestrictedUserService
     private readonly IInfoProvider<WebsiteChannelInfo> websiteChannelProvider;
     private readonly IInfoProvider<ChannelInfo> channelProvider;
     private readonly IWebPageAclManagerFactory webPageAclManagerFactory;
+    private readonly IInfoProvider<ContentWorkflowInfo> workflowProvider;
+    private readonly IInfoProvider<ContentWorkflowStepInfo> workflowStepProvider;
+    private readonly IInfoProvider<ContentWorkflowStepRoleInfo> workflowStepRoleProvider;
     private readonly AdminUserManager userManager;
 
 
@@ -70,6 +80,9 @@ public sealed class DemoDataRestrictedUserService
         IInfoProvider<WebsiteChannelInfo> websiteChannelProvider,
         IInfoProvider<ChannelInfo> channelProvider,
         IWebPageAclManagerFactory webPageAclManagerFactory,
+        IInfoProvider<ContentWorkflowInfo> workflowProvider,
+        IInfoProvider<ContentWorkflowStepInfo> workflowStepProvider,
+        IInfoProvider<ContentWorkflowStepRoleInfo> workflowStepRoleProvider,
         AdminUserManager userManager)
     {
         this.roleProvider = roleProvider;
@@ -81,6 +94,9 @@ public sealed class DemoDataRestrictedUserService
         this.websiteChannelProvider = websiteChannelProvider;
         this.channelProvider = channelProvider;
         this.webPageAclManagerFactory = webPageAclManagerFactory;
+        this.workflowProvider = workflowProvider;
+        this.workflowStepProvider = workflowStepProvider;
+        this.workflowStepRoleProvider = workflowStepRoleProvider;
         this.userManager = userManager;
     }
 
@@ -121,6 +137,7 @@ public sealed class DemoDataRestrictedUserService
                 await SetApplicationPermissions(role, websiteChannel, cancellationToken);
                 await SetWorkspacePermissions(role, workspaces, cancellationToken);
                 var page = await SetPagePermissions(role, websiteChannel, cancellationToken);
+                var reviewStep = await SetWorkflowStepRole(role, cancellationToken);
 
                 summary = new DemoDataRestrictedUserSummary
                 {
@@ -132,6 +149,8 @@ public sealed class DemoDataRestrictedUserService
                     VisibleWorkspaceIds = workspaces.Select(w => w.WorkspaceID).ToArray(),
                     VisibleWorkspaceNames = workspaces.Select(w => w.WorkspaceDisplayName).ToArray(),
                     DeniedPageTitle = page.Title,
+                    ReviewStepId = reviewStep.ContentWorkflowStepID,
+                    ReviewStepName = reviewStep.ContentWorkflowStepDisplayName,
                 };
             }
 
@@ -144,6 +163,85 @@ public sealed class DemoDataRestrictedUserService
         {
             fixtureLock.Release();
         }
+    }
+
+
+    /// <summary>
+    /// Grants (or takes away) the role page <c>Update</c> on the channel root, next to <c>Display</c> + <c>Read</c>.
+    /// Pages that inherit get it; the denied page keeps no permissions.
+    /// </summary>
+    public async Task SetPageUpdate(bool enabled, CancellationToken cancellationToken)
+    {
+        await fixtureLock.WaitAsync(cancellationToken);
+        try
+        {
+            var role = (await roleProvider.Get()
+                .WhereEquals(nameof(RoleInfo.RoleName), ROLE_NAME)
+                .GetEnumerableTypedResultAsync(cancellationToken: cancellationToken)).FirstOrDefault()
+                ?? throw new InvalidOperationException($"Role {ROLE_NAME} not found. Create the restricted user first.");
+            var websiteChannel = (await websiteChannelProvider.Get().GetEnumerableTypedResultAsync(cancellationToken: cancellationToken)).Single();
+            var administrator = (await userProvider.Get()
+                .WhereEquals(nameof(UserInfo.UserName), ADMINISTRATOR_USER_NAME)
+                .GetEnumerableTypedResultAsync(cancellationToken: cancellationToken)).Single();
+            MembershipContext.AuthenticatedUser = administrator;
+
+            using (new CMSActionContext(administrator) { ContinuousIntegrationAllowObjectSerialization = false, SendEmails = false })
+            {
+                await SetRootPagePermissions(role, webPageAclManagerFactory.Create(websiteChannel.WebsiteChannelID), enabled, cancellationToken);
+            }
+
+            CacheHelper.ClearCache();
+        }
+        finally
+        {
+            fixtureLock.Release();
+        }
+    }
+
+
+    /// <summary>Root page permissions of the role: <c>Display</c> + <c>Read</c>, plus <c>Update</c> when <paramref name="update"/>.</summary>
+    private static async Task SetRootPagePermissions(RoleInfo role, IWebPageAclManager aclManager, bool update, CancellationToken cancellationToken)
+    {
+        var root = await aclManager.GetPermissions(0, cancellationToken);
+        var rootRoles = root.PermissionsConfiguration.Roles.Where(r => r.RoleID != role.RoleID).ToList();
+        string[] permissions = update
+            ? [WebPageAclPermissions.DISPLAY, WebPageAclPermissions.READ, WebPageAclPermissions.UPDATE]
+            : [WebPageAclPermissions.DISPLAY, WebPageAclPermissions.READ];
+        rootRoles.Add(new WebPageAclRole { RoleID = role.RoleID, Permissions = permissions });
+        await aclManager.SetPermissions(0, new WebPageAclConfiguration { Roles = rootRoles }, cancellationToken);
+    }
+
+
+    /// <summary>The role works in the review step only (step role binding; no full control).</summary>
+    private async Task<ContentWorkflowStepInfo> SetWorkflowStepRole(RoleInfo role, CancellationToken cancellationToken)
+    {
+        var workflow = (await workflowProvider.Get()
+            .WhereEquals(nameof(ContentWorkflowInfo.ContentWorkflowName), REVIEW_WORKFLOW_NAME)
+            .GetEnumerableTypedResultAsync(cancellationToken: cancellationToken)).SingleOrDefault()
+            ?? throw new InvalidOperationException($"Workflow {REVIEW_WORKFLOW_NAME} not found.");
+        var step = (await workflowStepProvider.Get()
+            .WhereEquals(nameof(ContentWorkflowStepInfo.ContentWorkflowStepWorkflowID), workflow.ContentWorkflowID)
+            .WhereEquals(nameof(ContentWorkflowStepInfo.ContentWorkflowStepName), REVIEW_STEP_NAME)
+            .GetEnumerableTypedResultAsync(cancellationToken: cancellationToken)).SingleOrDefault()
+            ?? throw new InvalidOperationException($"Workflow step {REVIEW_STEP_NAME} not found.");
+
+        var existing = await workflowStepRoleProvider.Get()
+            .WhereEquals(nameof(ContentWorkflowStepRoleInfo.ContentWorkflowStepRoleRoleID), role.RoleID)
+            .GetEnumerableTypedResultAsync(cancellationToken: cancellationToken);
+        foreach (var binding in existing.Where(b => b.ContentWorkflowStepRoleContentWorkflowStepID != step.ContentWorkflowStepID))
+        {
+            workflowStepRoleProvider.Delete(binding);
+        }
+        if (!existing.Any(b => b.ContentWorkflowStepRoleContentWorkflowStepID == step.ContentWorkflowStepID))
+        {
+            workflowStepRoleProvider.Set(new ContentWorkflowStepRoleInfo
+            {
+                ContentWorkflowStepRoleContentWorkflowStepID = step.ContentWorkflowStepID,
+                ContentWorkflowStepRoleRoleID = role.RoleID,
+            });
+        }
+
+        return step;
     }
 
 
@@ -279,11 +377,8 @@ public sealed class DemoDataRestrictedUserService
     {
         var aclManager = webPageAclManagerFactory.Create(websiteChannel.WebsiteChannelID);
 
-        // Root: the role can see and read every page that inherits
-        var root = await aclManager.GetPermissions(0, cancellationToken);
-        var rootRoles = root.PermissionsConfiguration.Roles.Where(r => r.RoleID != role.RoleID).ToList();
-        rootRoles.Add(new WebPageAclRole { RoleID = role.RoleID, Permissions = [WebPageAclPermissions.DISPLAY, WebPageAclPermissions.READ] });
-        await aclManager.SetPermissions(0, new WebPageAclConfiguration { Roles = rootRoles }, cancellationToken);
+        // Root: the role can see and read every page that inherits; Update stays off until SetPageUpdate
+        await SetRootPagePermissions(role, aclManager, false, cancellationToken);
 
         // The page denied by the previous run inherits again
         string description = role.RoleDescription ?? "";
@@ -361,4 +456,6 @@ public sealed class DemoDataRestrictedUserSummary
     public IReadOnlyList<int> VisibleWorkspaceIds { get; init; }
     public IReadOnlyList<string> VisibleWorkspaceNames { get; init; }
     public string DeniedPageTitle { get; init; }
+    public int ReviewStepId { get; init; }
+    public string ReviewStepName { get; init; }
 }

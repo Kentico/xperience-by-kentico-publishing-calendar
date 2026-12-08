@@ -110,6 +110,8 @@ export interface CalendarFilters {
   languageIds: number[];
   /** Only locked items; ignored by the server when content locking is off */
   lockedOnly: boolean;
+  /** Only items waiting on the current user's review: the server decides which (workflow step roles + Update permission) */
+  onlyAwaitingMyReview: boolean;
 }
 
 export const emptyFilters: CalendarFilters = {
@@ -119,6 +121,7 @@ export const emptyFilters: CalendarFilters = {
   workflowStepIds: [],
   languageIds: [],
   lockedOnly: false,
+  onlyAwaitingMyReview: false,
 };
 
 /** Pseudo channel id of reusable content hub items (PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID) */
@@ -132,7 +135,8 @@ export function countFilters(filters: CalendarFilters): number {
     filters.workspaceIds.length +
     filters.workflowStepIds.length +
     filters.languageIds.length +
-    (filters.lockedOnly ? 1 : 0)
+    (filters.lockedOnly ? 1 : 0) +
+    (filters.onlyAwaitingMyReview ? 1 : 0)
   );
 }
 

@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 using CMS.DataEngine;
 
 using Kentico.Xperience.Labs.PublishingCalendar.Admin;
@@ -14,8 +12,7 @@ namespace Kentico.Xperience.Labs.PublishingCalendar.Tests;
 /// tables. Runs against the local DancingGoat database (read only; changes are rolled back). Explicit, so the regular
 /// <c>dotnet test</c> skips it; run it on every Xperience update:
 /// <c>dotnet test --filter TestCategory=DancingGoatDatabase</c>.
-/// Connection string: <c>PUBLISHING_CALENDAR_TEST_CONNECTION_STRING</c>, else <c>CMSConnectionString</c> in
-/// <c>examples/DancingGoat/appsettings.json</c>.
+/// Connection string: <see cref="DancingGoatDatabase"/>.
 /// </summary>
 [Explicit("Needs the DancingGoat database")]
 [Category("DancingGoatDatabase")]
@@ -26,7 +23,7 @@ public class AccessScopeDatabaseTests
     [SetUp]
     public async Task Open()
     {
-        connection = new SqlConnection(GetConnectionString());
+        connection = new SqlConnection(DancingGoatDatabase.GetConnectionString());
         await connection.OpenAsync();
     }
 
@@ -144,6 +141,84 @@ public class AccessScopeDatabaseTests
         });
     }
 
+    [Test]
+    public async Task Update_Scope_Queries_Return_Role_Update_Permissions()
+    {
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        int userId = await CreateUserInRole("DancingGoat.ArticleReviewer", transaction);
+        var parameters = PublishingCalendarAccessScope.CreateQueryParameters(userId, "Update");
+
+        var permissions = await ReadRows(PublishingCalendarAccessScope.CHANNEL_PERMISSIONS_QUERY, parameters,
+            r => (r.GetInt32(0), r.GetString(1), r.GetString(2)), transaction);
+        var workspaceIds = await ReadRows(PublishingCalendarAccessScope.WORKSPACES_QUERY, parameters, r => r.GetInt32(0), transaction);
+        var scope = PublishingCalendarAccessScope.FromPermissions(userId, permissions, workspaceIds, "Update");
+
+        int websiteChannelId = await Scalar("SELECT WebsiteChannelChannelID FROM CMS_WebsiteChannel", transaction);
+        int[] expectedWorkspaces = [.. await ReadRows("""
+            SELECT WorkspaceID FROM CMS_Workspace
+            WHERE WorkspaceName IN ('DancingGoat.DancingGoatEvents', 'DancingGoat.DancingGoatLtd')
+            ORDER BY WorkspaceID
+            """, [], r => r.GetInt32(0), transaction)];
+
+        // ArticleReviewer (CI repository): website View + ManagePermissions (all pages), no email channel,
+        // Content hub Update in Events and Ltd
+        Assert.Multiple(() =>
+        {
+            Assert.That(scope.ChannelIds, Is.EqualTo(new[] { websiteChannelId }));
+            Assert.That(scope.AclChannelIds, Is.Empty);
+            Assert.That(scope.WorkspaceIds, Is.EqualTo(expectedWorkspaces));
+        });
+    }
+
+    [Test]
+    public async Task Page_Acl_Update_Needs_Read_And_Update()
+    {
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        int userId = await CreateUserInRole("DancingGoat.ArticleReviewer", transaction);
+        int roleId = await Scalar("SELECT RoleID FROM CMS_Role WHERE RoleName = 'DancingGoat.ArticleReviewer'", transaction);
+        int websiteChannelId = await Scalar("SELECT WebsiteChannelChannelID FROM CMS_WebsiteChannel", transaction);
+        int pageCount = await Scalar("""
+            SELECT COUNT(*) FROM CMS_ContentItem ci
+            INNER JOIN CMS_WebPageItem p ON p.WebPageItemContentItemID = ci.ContentItemID
+            INNER JOIN CMS_WebPageAclMapping m ON m.WebPageAclMappingWebPageItemID = p.WebPageItemID
+            INNER JOIN CMS_WebPageAcl a ON a.WebPageAclID = m.WebPageAclMappingWebPageAclID
+            WHERE a.WebPageAclWebPageItemID IS NULL
+                AND ci.ContentItemChannelID = (SELECT WebsiteChannelChannelID FROM CMS_WebsiteChannel)
+            """, transaction);
+
+        var scope = new PublishingCalendarAccessScope(userId, false, [], [], [websiteChannelId], "Update");
+        string updatablePages = $"SELECT COUNT(*) FROM CMS_ContentItem ci WHERE 1 = 1{PublishingCalendarDataSource.BuildVisibilityClause(scope)}";
+        var parameters = new QueryDataParameters();
+        PublishingCalendarDataSource.AddScopeParameters(parameters, scope);
+
+        await Execute("""
+            INSERT INTO CMS_WebPageAclRole (WebPageAclRoleWebPageAclID, WebPageAclRoleRoleID, WebPageAclRoleGUID)
+            SELECT a.WebPageAclID, @RoleID, NEWID()
+            FROM CMS_WebPageAcl a
+            INNER JOIN CMS_WebsiteChannel wc ON wc.WebsiteChannelID = a.WebPageAclWebsiteChannelID
+            WHERE a.WebPageAclWebPageItemID IS NULL AND wc.WebsiteChannelChannelID = @ChannelID;
+            """, transaction, new() { { "@RoleID", roleId }, { "@ChannelID", websiteChannelId } });
+
+        // Kentico: Update needs Read too (WebPageAclPermissionEvaluator)
+        await GrantRootPermission(roleId, "Update", transaction);
+        int updateOnly = await Scalar(updatablePages, transaction, parameters);
+        await GrantRootPermission(roleId, "Read", transaction);
+        int readAndUpdate = await Scalar(updatablePages, transaction, parameters);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pageCount, Is.GreaterThan(0));
+            Assert.That(updateOnly, Is.Zero);
+            Assert.That(readAndUpdate, Is.EqualTo(pageCount));
+        });
+    }
+
+    private async Task GrantRootPermission(int roleId, string permission, SqlTransaction transaction) =>
+        await Execute("""
+            INSERT INTO CMS_WebPageAclRolePermission (WebPageAclRolePermissionWebPageAclRoleID, WebPageAclRolePermissionPermissionName, WebPageAclRolePermissionGUID)
+            SELECT r.WebPageAclRoleID, @Permission, NEWID() FROM CMS_WebPageAclRole r WHERE r.WebPageAclRoleRoleID = @RoleID;
+            """, transaction, new() { { "@RoleID", roleId }, { "@Permission", permission } });
+
     private async Task<int> CreateUserInRole(string roleName, SqlTransaction transaction) =>
         await Scalar("""
             INSERT INTO CMS_User (UserName, UserEnabled, UserGUID, UserLastModified, UserIsExternal, UserAdministrationAccess, UserIsPendingRegistration)
@@ -189,27 +264,5 @@ public class AccessScopeDatabaseTests
         }
 
         return command;
-    }
-
-    private static string GetConnectionString()
-    {
-        string? fromEnvironment = Environment.GetEnvironmentVariable("PUBLISHING_CALENDAR_TEST_CONNECTION_STRING");
-        if (!string.IsNullOrWhiteSpace(fromEnvironment))
-        {
-            return fromEnvironment;
-        }
-
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "global.json")))
-        {
-            directory = directory.Parent;
-        }
-
-        string appSettings = Path.Combine(directory?.FullName ?? throw new InvalidOperationException("Repository root not found."),
-            "examples", "DancingGoat", "appsettings.json");
-        using var json = JsonDocument.Parse(File.ReadAllText(appSettings));
-
-        return json.RootElement.GetProperty("ConnectionStrings").GetProperty("CMSConnectionString").GetString()
-            ?? throw new InvalidOperationException("CMSConnectionString missing.");
     }
 }

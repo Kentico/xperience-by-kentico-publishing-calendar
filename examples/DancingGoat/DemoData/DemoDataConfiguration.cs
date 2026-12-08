@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 namespace DancingGoat.DemoData;
 
 /// <summary>
-/// Registers the demo data refresh endpoint (<see cref="DemoDataRefreshService"/>) and the restricted e2e user endpoint
+/// Registers the demo data refresh endpoint (<see cref="DemoDataRefreshService"/>) and the restricted e2e user endpoints
 /// (<see cref="DemoDataRestrictedUserService"/>) and the content lock endpoints (<see cref="DemoDataContentLockService"/>)
 /// in the Development and CI environments.
 /// Called by 'scripts/Update-DemoData.ps1', the Aspire "Refresh demo data" command, and the e2e global setup.
@@ -23,6 +23,9 @@ public static class DemoDataConfiguration
 
     /// <summary>POST: creates or resets the restricted e2e user (<see cref="DemoDataRestrictedUserService"/>); returns a <see cref="DemoDataRestrictedUserSummary"/> as JSON.</summary>
     public const string RESTRICTED_USER_ROUTE = "/api/demo-data/restricted-user";
+
+    /// <summary>POST (enabled): grants or takes away the restricted e2e role page <c>Update</c> on the website channel root.</summary>
+    public const string RESTRICTED_USER_PAGE_UPDATE_ROUTE = "/api/demo-data/restricted-user/page-update";
 
     /// <summary>POST: turns content locking on and locks one reusable item (<see cref="DemoDataContentLockService"/>); returns a <see cref="DemoDataContentLockSummary"/> as JSON.</summary>
     public const string CONTENT_LOCK_ROUTE = "/api/demo-data/content-lock";
@@ -140,7 +143,8 @@ public static class DemoDataConfiguration
     }
 
 
-    private static void MapRestrictedUser(WebApplication app) =>
+    private static void MapRestrictedUser(WebApplication app)
+    {
         app.MapPost(RESTRICTED_USER_ROUTE, async (HttpContext context, DemoDataRestrictedUserService service, ILogger<DemoDataRestrictedUserService> logger) =>
         {
             if (!IsLoopback(context) || !context.Request.Headers.ContainsKey(HEADER_NAME))
@@ -159,6 +163,28 @@ public static class DemoDataConfiguration
                 return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Restricted e2e user setup failed");
             }
         });
+
+        app.MapPost(RESTRICTED_USER_PAGE_UPDATE_ROUTE, async (HttpContext context, bool enabled, DemoDataRestrictedUserService service, ILogger<DemoDataRestrictedUserService> logger) =>
+        {
+            if (!IsLoopback(context) || !context.Request.Headers.ContainsKey(HEADER_NAME))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            try
+            {
+                await service.SetPageUpdate(enabled, CancellationToken.None);
+
+                return Results.Ok();
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Restricted e2e user page Update change failed.");
+
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Restricted e2e user page Update change failed");
+            }
+        });
+    }
 
 
     private static bool IsEnabled(IHostEnvironment environment) =>

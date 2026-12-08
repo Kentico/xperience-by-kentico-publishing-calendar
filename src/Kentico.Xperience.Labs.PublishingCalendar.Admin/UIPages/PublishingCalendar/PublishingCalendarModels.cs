@@ -24,12 +24,14 @@ internal class PublishingCalendarPageClientProperties : TemplateClientProperties
 internal record PublishingCalendarDay(string Key, DateTimeOffset Start, DateTimeOffset End);
 
 /// <summary>
-/// Content type / channel / workflow step / language / locked filters. OR within a filter, AND across filters. Empty = no filtering.
+/// Content type / channel / workflow step / language / locked / my review filters. OR within a filter, AND across filters. Empty = no filtering.
 /// Channel ID <see cref="PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID"/> matches reusable (channel-less) items.
 /// Workspace IDs are part of the channel filter: <c>(selected channels) OR (content hub AND workspace IN selected)</c>,
 /// so they narrow only reusable items; ignored when the whole content hub is selected.
 /// Workflow step IDs match variants currently in that step. Language IDs match the variant's content language.
 /// <c>LockedOnly</c> keeps locked variants only; the page clears it when content locking is off.
+/// <c>OnlyAwaitingMyReview</c> keeps variants waiting on the current user's review (<see cref="PublishingCalendarReviewScope"/>),
+/// computed on the server: the client never sends step IDs for it.
 /// </summary>
 internal record PublishingCalendarFilters(
     int[]? ContentTypeIds,
@@ -37,7 +39,8 @@ internal record PublishingCalendarFilters(
     int[]? WorkflowStepIds,
     int[]? LanguageIds = null,
     int[]? WorkspaceIds = null,
-    bool LockedOnly = false);
+    bool LockedOnly = false,
+    bool OnlyAwaitingMyReview = false);
 
 internal record LoadCalendarParams(PublishingCalendarDay[] Days, PublishingCalendarFilters? Filters);
 

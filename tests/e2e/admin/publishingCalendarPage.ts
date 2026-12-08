@@ -12,6 +12,7 @@ export type PublishingCalendarView = "month" | "week" | "agenda";
 export type PublishingCalendarFilterSection =
   | "status"
   | "locked"
+  | "my-review"
   | "workflow-step"
   | "content-type"
   | "language"
@@ -213,7 +214,12 @@ export class PublishingCalendarPage {
     return this.page.getByTestId("publishing-calendar-locked-filter");
   }
 
-  /** Clicks an option's checkbox label (channel, workspace, or the locked checkbox row) and waits for the reload. */
+  /** "Waiting on my review" section body; rendered only when workflows exist. */
+  myReviewFilter(): Locator {
+    return this.page.getByTestId("publishing-calendar-my-review-filter");
+  }
+
+  /** Clicks an option's checkbox label (channel, workspace, or the locked or my review checkbox row) and waits for the reload. */
   async clickOption(option: Locator): Promise<void> {
     await option.locator("label").first().click();
     await this.waitForLoad();
@@ -293,7 +299,7 @@ export class PublishingCalendarPage {
     await this.waitForLoad();
   }
 
-  /** Left filter panel (status toggles, locked, workflow step, content type, language, channel + workspaces). */
+  /** Left filter panel (status toggles, locked, my review, workflow step, content type, language, channel + workspaces). */
   filterPanel(): Locator {
     return this.page.getByTestId("publishing-calendar-filters");
   }

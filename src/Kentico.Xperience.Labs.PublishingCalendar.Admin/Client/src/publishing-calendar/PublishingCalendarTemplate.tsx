@@ -154,7 +154,7 @@ export const PublishingCalendarTemplate = (
     () => getRangeDayKeys(view, anchor),
     [view, anchor],
   );
-  const requestKey = `${loadDayKeys[0]}|${loadDayKeys[loadDayKeys.length - 1]}|${filters.contentTypeIds.join(",")}|${filters.channelIds.join(",")}|${filters.workspaceIds.join(",")}|${filters.workflowStepIds.join(",")}|${filters.languageIds.join(",")}|${filters.lockedOnly ? "locked" : ""}`;
+  const requestKey = `${loadDayKeys[0]}|${loadDayKeys[loadDayKeys.length - 1]}|${filters.contentTypeIds.join(",")}|${filters.channelIds.join(",")}|${filters.workspaceIds.join(",")}|${filters.workflowStepIds.join(",")}|${filters.languageIds.join(",")}|${filters.lockedOnly ? "locked" : ""}|${filters.onlyAwaitingMyReview ? "my-review" : ""}`;
 
   useEffect(() => {
     currentRequestKey.current = requestKey;

@@ -26,6 +26,7 @@ export interface FilterOptionGroup {
 export type FilterSectionKey =
   | "status"
   | "locked"
+  | "my-review"
   | "workflow-step"
   | "content-type"
   | "language"

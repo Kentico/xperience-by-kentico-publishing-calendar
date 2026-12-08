@@ -52,8 +52,8 @@ test("item details", async ({ page }) => {
   await capture(page, "publishing-calendar-item-details");
 });
 
-// Filter panel with content locking on (the "Only locked items" section shows only then), status collapsed, and the channel
-// filter expanded: workspaces under the content hub, one selected
+// Filter panel with content locking on (the "Only locked items" section shows only then), the "Waiting on my review"
+// section, status collapsed, and the channel filter expanded: workspaces under the content hub, one selected
 test("filter panel", async ({ page, playwright }) => {
   const api = await playwright.request.newContext();
   const locked = await lockItem(api);
@@ -65,6 +65,7 @@ test("filter panel", async ({ page, playwright }) => {
     await calendar.setFilterSectionExpanded("channel", true);
     await calendar.clickOption(calendar.workspaceOptions().first());
     await expect(calendar.lockedFilter()).toBeVisible();
+    await expect(calendar.myReviewFilter()).toBeVisible();
 
     await capture(page, "publishing-calendar-filters", {
       element: calendar.filterPanel(),

@@ -11,6 +11,7 @@ export interface CalendarItem {
   status: string;
   channelType: string;
   workspaceName: string;
+  workflowStepName: string;
 }
 
 export interface CalendarRange {

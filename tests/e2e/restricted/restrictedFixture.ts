@@ -16,6 +16,9 @@ export interface RestrictedFixture {
   visibleWorkspaceNames: string[];
   /** A not-published page around today whose page permissions deny the user's role */
   deniedPageTitle: string;
+  /** The workflow step the role works in ("Ready for review" of Article review); page Update is off until enabled */
+  reviewStepId: number;
+  reviewStepName: string;
 }
 
 export function readRestrictedFixture(): RestrictedFixture {

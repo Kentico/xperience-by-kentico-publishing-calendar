@@ -25,10 +25,11 @@ import {
 
 const panelId = "publishing-calendar-filters-content";
 
-/** Status and the one-checkbox locked section start expanded; the longer option lists start collapsed */
+/** Status and the one-checkbox sections (locked, my review) start expanded; the longer option lists start collapsed */
 const defaultExpandedSections: ReadonlySet<FilterSectionKey> = new Set([
   "status",
   "locked",
+  "my-review",
 ]);
 
 interface FilterPanelProps {
@@ -52,7 +53,8 @@ interface FilterPanelProps {
 }
 
 /**
- * Collapsible left panel of collapsible sections: status, locked (when content locking is on), workflow step,
+ * Collapsible left panel of collapsible sections: status, locked (when content locking is on), my review and workflow step
+ * (when there are workflows),
  * content type, language, channel (with workspaces under the content hub)
  */
 export const FilterPanel = ({
@@ -205,6 +207,38 @@ export const FilterPanel = ({
                 />
                 <span className="publishing-calendar__select-option-meta">
                   <Icon name="xp-lock" />
+                </span>
+              </div>
+            </FilterSection>
+          )}
+
+          {workflowStepGroups.length > 0 && (
+            <FilterSection
+              {...sectionToggle("my-review")}
+              label="Review"
+              appliedCount={filters.onlyAwaitingMyReview ? 1 : 0}
+              OnClear={() => {
+                onChangeFilters({ ...filters, onlyAwaitingMyReview: false });
+              }}
+              bodyTestId="publishing-calendar-my-review-filter"
+            >
+              <p className="publishing-calendar__filter-hint">
+                Items in workflow steps your roles can work in, that you can
+                edit. Drafts are left out.
+              </p>
+              <div className="publishing-calendar__select-option">
+                <Checkbox
+                  label="Waiting on my review"
+                  checked={filters.onlyAwaitingMyReview}
+                  onChange={(_, value) => {
+                    onChangeFilters({
+                      ...filters,
+                      onlyAwaitingMyReview: value,
+                    });
+                  }}
+                />
+                <span className="publishing-calendar__select-option-meta">
+                  <Icon name="xp-user" />
                 </span>
               </div>
             </FilterSection>

@@ -346,9 +346,9 @@ public class PublishingCalendarDataSourceTests
                 " AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (4))"
                 + " OR ci.ContentItemChannelID IN (1)"
                 + " OR (ci.ContentItemChannelID IN (2) AND EXISTS ("));
-            Assert.That(clause, Does.Contain(PublishingCalendarDataSource.WEB_PAGE_ACL_EXISTS));
+            Assert.That(clause, Does.Contain(PublishingCalendarDataSource.BuildWebPageAclExists("Display")));
             Assert.That(clause, Does.Contain("aclur.UserID = @UserID"));
-            Assert.That(clause, Does.Contain("= @WebPageAclPermission"));
+            Assert.That(clause, Does.Contain("= @WebPageAclDisplay"));
             Assert.That(clause, Does.EndWith(")))"));
             Assert.That(clause, Does.Not.Contain("IN ()"));
         });
@@ -376,7 +376,7 @@ public class PublishingCalendarDataSourceTests
 
         Assert.That(adminParameters, Is.Empty);
         Assert.That(user.Single(p => p.Name == "@UserID").Value, Is.EqualTo(42));
-        Assert.That(user.Single(p => p.Name == "@WebPageAclPermission").Value, Is.EqualTo("Display"));
+        Assert.That(user.Single(p => p.Name == "@WebPageAclDisplay").Value, Is.EqualTo("Display"));
     });
 
     [Test]
@@ -420,6 +420,152 @@ public class PublishingCalendarDataSourceTests
             Assert.That(scope.WorkspaceIds, Is.EqualTo(new[] { 2, 9 }));
         });
     }
+
+    private static PublishingCalendarAccessScope UpdateScope(int[] workspaceIds, int[] channelIds, int[] aclChannelIds) =>
+        new(42, false, workspaceIds, channelIds, aclChannelIds, "Update");
+
+    [Test]
+    public void AccessScope_FromPermissions_Update_Needs_View_And_Update_On_Email_And_Headless()
+    {
+        var scope = PublishingCalendarAccessScope.FromPermissions(7,
+        [
+            (1, "Website", "View"),
+            (3, "Website", "ManagePermissions"),
+            (4, "Email", "View"),
+            (4, "Email", "Update"),
+            (5, "Headless", "View"),
+            (6, "Email", "Update"),
+            (10, "Headless", "Update"),
+            (10, "Headless", "View"),
+        ], [2], "Update");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(scope.Permission, Is.EqualTo("Update"));
+            // Email/headless: View and Update; website: ManagePermissions → all, View → page ACL
+            Assert.That(scope.ChannelIds, Is.EqualTo(new[] { 3, 4, 10 }));
+            Assert.That(scope.AclChannelIds, Is.EqualTo(new[] { 1 }));
+            Assert.That(scope.WorkspaceIds, Is.EqualTo(new[] { 2 }));
+        });
+    }
+
+    [Test]
+    public void AccessScope_Page_Acl_Permissions_Follow_Kentico() => Assert.Multiple(() =>
+    {
+        Assert.That(Scope([], [], []).PageAclPermissions, Is.EqualTo(new[] { "Display" }));
+        Assert.That(UpdateScope([], [], []).PageAclPermissions, Is.EqualTo(new[] { "Read", "Update" }));
+        Assert.That((Scope([], [], []) with { Permission = "Read" }).PageAclPermissions, Is.EqualTo(new[] { "Read" }));
+        Assert.That(PublishingCalendarAccessScope.AdministratorWith("Update").IsAdministrator, Is.True);
+    });
+
+    [Test]
+    public void BuildVisibilityClause_Update_Scope_Needs_Page_Read_And_Update()
+    {
+        string clause = PublishingCalendarDataSource.BuildVisibilityClause(UpdateScope([4], [1], [2]));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(clause, Does.StartWith(
+                " AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (4))"
+                + " OR ci.ContentItemChannelID IN (1)"
+                + " OR (ci.ContentItemChannelID IN (2) AND "
+                + PublishingCalendarDataSource.BuildWebPageAclExists("Read")
+                + " AND "
+                + PublishingCalendarDataSource.BuildWebPageAclExists("Update")));
+            Assert.That(clause, Does.Contain("= @WebPageAclRead"));
+            Assert.That(clause, Does.Contain("= @WebPageAclUpdate"));
+            Assert.That(clause, Does.Not.Contain("@WebPageAclDisplay"));
+        });
+    }
+
+    [Test]
+    public void BuildVisibilityClause_Update_Scope_Without_Permissions_Matches_Nothing() =>
+        Assert.That(PublishingCalendarDataSource.BuildVisibilityClause(UpdateScope([], [], [])), Is.EqualTo(" AND 1 = 0"));
+
+    [Test]
+    public void WebPageAclParameterName_Rejects_Non_Letters() => Assert.Multiple(() =>
+    {
+        Assert.That(PublishingCalendarDataSource.WebPageAclParameterName("Update"), Is.EqualTo("@WebPageAclUpdate"));
+        Assert.That(() => PublishingCalendarDataSource.WebPageAclParameterName("Update'--"), Throws.ArgumentException);
+        Assert.That(() => PublishingCalendarDataSource.WebPageAclParameterName(""), Throws.ArgumentException);
+    });
+
+    [Test]
+    public void BuildFilterClause_My_Review_Off_Ignores_Review_Scope()
+    {
+        var review = new PublishingCalendarReviewScope([5], UpdateScope([], [1], []));
+
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, null, null), administrator, review), Is.Empty);
+    }
+
+    [Test]
+    public void BuildFilterClause_My_Review_Steps_And_Update_Then_Visibility()
+    {
+        var review = new PublishingCalendarReviewScope([7, 3, 7], UpdateScope([], [1], [2]));
+
+        string clause = PublishingCalendarDataSource.BuildFilterClause(
+            new(null, null, null, OnlyAwaitingMyReview: true), Scope([], [1], [2]), review);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(clause, Does.StartWith(
+                " AND lm.ContentItemLanguageMetadataContentWorkflowStepID IN (7,3)"
+                + PublishingCalendarDataSource.BuildVisibilityClause(review.UpdateScope)));
+            Assert.That(clause, Does.EndWith(PublishingCalendarDataSource.BuildVisibilityClause(Scope([], [1], [2]))));
+            Assert.That(clause, Does.Contain("@WebPageAclUpdate"));
+            Assert.That(clause, Does.Contain("@WebPageAclDisplay"));
+        });
+    }
+
+    [Test]
+    public void BuildFilterClause_My_Review_Administrator_Only_Steps()
+    {
+        var review = new PublishingCalendarReviewScope([4], PublishingCalendarAccessScope.AdministratorWith("Update"));
+
+        Assert.That(
+            PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, OnlyAwaitingMyReview: true), administrator, review),
+            Is.EqualTo(" AND lm.ContentItemLanguageMetadataContentWorkflowStepID IN (4)"));
+    }
+
+    [Test]
+    public void BuildFilterClause_My_Review_Matches_Nothing_Without_Steps_Or_Scope() => Assert.Multiple(() =>
+    {
+        var filters = new PublishingCalendarFilters(null, null, null, OnlyAwaitingMyReview: true);
+
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(filters, administrator,
+            new PublishingCalendarReviewScope([], PublishingCalendarAccessScope.AdministratorWith("Update"))), Is.EqualTo(" AND 1 = 0"));
+        // Fails closed when the page did not compute a review scope
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(filters, administrator), Is.EqualTo(" AND 1 = 0"));
+    });
+
+    [Test]
+    public void BuildWorkflowStepCountsQuery_Follows_My_Review()
+    {
+        var review = new PublishingCalendarReviewScope([9], UpdateScope([3], [], []));
+
+        string query = PublishingCalendarDataSource.BuildWorkflowStepCountsQuery(
+            [Day(0)], new(null, null, [1], OnlyAwaitingMyReview: true), administrator, review);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(query, Does.Contain("ContentWorkflowStepID IN (9)"));
+            Assert.That(query, Does.Contain("ci.ContentItemWorkspaceID IN (3)"));
+            Assert.That(query, Does.Not.Contain("ContentWorkflowStepID IN (1)"));
+        });
+    }
+
+    [Test]
+    public void CreateBaseParameters_Adds_Update_Scope_Parameters_Once() => Assert.Multiple(() =>
+    {
+        var review = new PublishingCalendarReviewScope([9], UpdateScope([], [], [2]));
+
+        var parameters = PublishingCalendarDataSource.CreateBaseParameters([Day(0)], Scope([], [], [2]), review);
+
+        Assert.That(parameters.Count(p => p.Name == "@UserID"), Is.EqualTo(1));
+        Assert.That(parameters.Single(p => p.Name == "@WebPageAclDisplay").Value, Is.EqualTo("Display"));
+        Assert.That(parameters.Single(p => p.Name == "@WebPageAclRead").Value, Is.EqualTo("Read"));
+        Assert.That(parameters.Single(p => p.Name == "@WebPageAclUpdate").Value, Is.EqualTo("Update"));
+    });
 
     [Test]
     public void EventStatus_All_Contains_Every_Status() => Assert.That(PublishingCalendarEventStatus.All, Is.EquivalentTo(new[]

@@ -12,12 +12,13 @@ using Kentico.Xperience.Admin.Websites.UIPages;
 namespace Kentico.Xperience.Labs.PublishingCalendar.Admin;
 
 /// <summary>
-/// What the current admin user may see in the calendar, computed once per request.
-/// Administrators see everything. Everyone else sees:
-/// reusable items in workspaces with Content hub <c>View</c>;
-/// email and headless channel items with the channel's <c>View</c>;
+/// Items the current admin user holds a content permission for, computed once per request. <see cref="Permission"/>
+/// <c>View</c> is what the calendar shows; <c>Update</c> is half of "Waiting on my review".
+/// Administrators hold every permission. Everyone else, for permission <c>P</c>:
+/// reusable items in workspaces with Content hub <c>P</c>;
+/// email and headless channel items with the channel's <c>View</c> and <c>P</c>;
 /// website channel items with the channel's <c>ManagePermissions</c> (all pages), or with <c>View</c>
-/// plus the page ACL <c>Display</c> permission.
+/// plus the page ACL permissions in <see cref="PageAclPermissions"/>.
 /// </summary>
 /// <remarks>
 /// Re-implements internal Xperience logic (no public bulk API): channel application names
@@ -25,16 +26,18 @@ namespace Kentico.Xperience.Labs.PublishingCalendar.Admin;
 /// <c>DancingGoatDatabase</c> integration tests; run them on every Xperience update.
 /// </remarks>
 /// <param name="UserId">Current user, passed to SQL as <c>@UserID</c> for the page ACL check.</param>
-/// <param name="IsAdministrator">Sees everything; no SQL predicate.</param>
-/// <param name="WorkspaceIds">Workspaces with Content hub <c>View</c>.</param>
-/// <param name="ChannelIds">Channels whose items are all visible: email/headless with <c>View</c>, website with <c>ManagePermissions</c>.</param>
-/// <param name="AclChannelIds">Website channels with <c>View</c> only: pages need the page ACL <c>Display</c> permission.</param>
+/// <param name="IsAdministrator">Holds every permission; no SQL predicate.</param>
+/// <param name="WorkspaceIds">Workspaces with Content hub <see cref="Permission"/>.</param>
+/// <param name="ChannelIds">Channels whose items all qualify: email/headless with <c>View</c> and <see cref="Permission"/>, website with <c>ManagePermissions</c>.</param>
+/// <param name="AclChannelIds">Website channels with <c>View</c> but not <c>ManagePermissions</c>: pages need <see cref="PageAclPermissions"/>.</param>
+/// <param name="Permission">Content permission of the scope: <c>View</c> (default) or <c>Update</c>.</param>
 internal sealed record PublishingCalendarAccessScope(
     int UserId,
     bool IsAdministrator,
     IReadOnlyCollection<int> WorkspaceIds,
     IReadOnlyCollection<int> ChannelIds,
-    IReadOnlyCollection<int> AclChannelIds)
+    IReadOnlyCollection<int> AclChannelIds,
+    string Permission = SystemPermissions.VIEW)
 {
     /// <summary>Page ACL permission enough to see a page in the calendar (decision: <c>Display</c>, not <c>Read</c>).</summary>
     public const string WEB_PAGE_ACL_PERMISSION = WebPageAclPermissions.DISPLAY;
@@ -45,8 +48,23 @@ internal sealed record PublishingCalendarAccessScope(
 
     public static readonly PublishingCalendarAccessScope Administrator = new(0, true, [], [], []);
 
+    /// <summary>Administrators hold every permission (Kentico's permission evaluators skip them).</summary>
+    public static PublishingCalendarAccessScope AdministratorWith(string permission) => Administrator with { Permission = permission };
+
     /// <summary>Channels the user can see at least some items of.</summary>
     public IEnumerable<int> VisibleChannelIds => ChannelIds.Concat(AclChannelIds).Distinct();
+
+    /// <summary>
+    /// Page ACL permissions a page needs, all of them (from any of the user's roles). <c>View</c>: <c>Display</c> (decision).
+    /// Else Kentico's rule (<c>WebPageAclPermissionEvaluator</c>, <c>WebsiteConstants.IndividuallyCheckedPermissions</c>):
+    /// <c>Read</c> and <c>Display</c> stand alone, every other permission also needs <c>Read</c>.
+    /// </summary>
+    public IReadOnlyList<string> PageAclPermissions => Permission switch
+    {
+        SystemPermissions.VIEW => [WEB_PAGE_ACL_PERMISSION],
+        WebPageAclPermissions.READ or WebPageAclPermissions.DISPLAY => [Permission],
+        _ => [WebPageAclPermissions.READ, Permission],
+    };
 
     /// <summary>
     /// Each channel's application name: prefix + "_" + lower-case channel GUID (Kentico's
@@ -65,30 +83,34 @@ internal sealed record PublishingCalendarAccessScope(
         ) app(ChannelID, ChannelKind, ApplicationName)
         """;
 
-    /// <summary>Channel application permissions (<c>View</c>, <c>ManagePermissions</c>) of the user's roles, per channel.</summary>
+    /// <summary>Channel application permissions (<c>View</c>, <c>ManagePermissions</c>, <c>@Permission</c>) of the user's roles, per channel.</summary>
     internal const string CHANNEL_PERMISSIONS_QUERY = $"""
         SELECT DISTINCT app.ChannelID, app.ChannelKind, ap.PermissionName
         FROM {CHANNEL_APPLICATIONS}
         INNER JOIN CMS_ApplicationPermission ap
             ON ap.ApplicationName = app.ApplicationName
-            AND ap.PermissionName IN (@ViewPermission, @ManagePermissionsPermission)
+            AND ap.PermissionName IN (@ViewPermission, @ManagePermissionsPermission, @Permission)
         INNER JOIN CMS_UserRole ur
             ON ur.RoleID = ap.RoleID AND ur.UserID = @UserID
         """;
 
-    /// <summary>Workspaces with Content hub <c>View</c> (Kentico's <c>WorkspaceRetriever.GetUserWorkspacesQuery</c>).</summary>
+    /// <summary>
+    /// Workspaces with Content hub <c>@Permission</c> (Kentico's <c>WorkspaceRetriever.GetUserWorkspacesQuery</c>).
+    /// Every workspace permission set includes <c>View</c>, so <c>Update</c> implies it.
+    /// </summary>
     internal const string WORKSPACES_QUERY = """
         SELECT DISTINCT p.WorkspaceDataPermissionWorkspaceID AS WorkspaceID
         FROM CMS_WorkspaceDataPermission p
         INNER JOIN CMS_UserRole ur
             ON ur.RoleID = p.WorkspaceDataPermissionRoleID AND ur.UserID = @UserID
         WHERE p.WorkspaceDataPermissionApplicationName = @ContentHubApplication
-            AND p.WorkspaceDataPermissionPermissionName = @ViewPermission
+            AND p.WorkspaceDataPermissionPermissionName = @Permission
         """;
 
-    internal static QueryDataParameters CreateQueryParameters(int userId) => new()
+    internal static QueryDataParameters CreateQueryParameters(int userId, string permission = SystemPermissions.VIEW) => new()
     {
         { "@UserID", userId },
+        { "@Permission", permission },
         { "@WebsitePrefix", WebPagesApplication.IDENTIFIER },
         { "@EmailPrefix", EmailChannelApplication.IDENTIFIER },
         { "@HeadlessPrefix", HeadlessChannelApplication.IDENTIFIER },
@@ -97,15 +119,15 @@ internal sealed record PublishingCalendarAccessScope(
         { "@ManagePermissionsPermission", WebsiteChannelUIPermissions.MANAGE_PERMISSIONS },
     };
 
-    /// <summary>Scope of a non-administrator user, from the user's roles.</summary>
-    public static async Task<PublishingCalendarAccessScope> Load(int userId, CancellationToken cancellationToken)
+    /// <summary>Scope of a non-administrator user for <paramref name="permission"/>, from the user's roles.</summary>
+    public static async Task<PublishingCalendarAccessScope> Load(int userId, string permission, CancellationToken cancellationToken)
     {
         var permissions = new List<(int ChannelId, string Kind, string Permission)>();
         var workspaceIds = new List<int>();
 
         await using var reader = await ConnectionHelper.ExecuteReaderAsync(
             $"{CHANNEL_PERMISSIONS_QUERY}; {WORKSPACES_QUERY}",
-            CreateQueryParameters(userId), QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
+            CreateQueryParameters(userId, permission), QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
 
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -118,17 +140,19 @@ internal sealed record PublishingCalendarAccessScope(
             workspaceIds.Add(reader.GetInt32("WorkspaceID"));
         }
 
-        return FromPermissions(userId, permissions, workspaceIds);
+        return FromPermissions(userId, permissions, workspaceIds, permission);
     }
 
     /// <summary>
     /// Website: <c>ManagePermissions</c> → all pages (Kentico checks it before <c>View</c>), else <c>View</c> → page ACL.
-    /// Email / headless: <c>View</c> → all items. Anything else (unknown channel kinds) stays hidden.
+    /// Email / headless: <c>View</c> and <paramref name="permission"/> → all items. Anything else (unknown channel kinds) stays hidden.
+    /// <paramref name="workspaceIds"/> are the workspaces with Content hub <paramref name="permission"/>.
     /// </summary>
     internal static PublishingCalendarAccessScope FromPermissions(
         int userId,
         IEnumerable<(int ChannelId, string Kind, string Permission)> channelPermissions,
-        IEnumerable<int> workspaceIds)
+        IEnumerable<int> workspaceIds,
+        string permission = SystemPermissions.VIEW)
     {
         var all = new SortedSet<int>();
         var acl = new SortedSet<int>();
@@ -147,12 +171,14 @@ internal sealed record PublishingCalendarAccessScope(
                     acl.Add(group.Key.ChannelId);
                 }
             }
-            else if (group.Key.Kind is CHANNEL_KIND_EMAIL or CHANNEL_KIND_HEADLESS && names.Contains(SystemPermissions.VIEW))
+            else if (group.Key.Kind is CHANNEL_KIND_EMAIL or CHANNEL_KIND_HEADLESS
+                && names.Contains(SystemPermissions.VIEW)
+                && names.Contains(permission))
             {
                 all.Add(group.Key.ChannelId);
             }
         }
 
-        return new(userId, false, [.. new SortedSet<int>(workspaceIds)], [.. all], [.. acl]);
+        return new(userId, false, [.. new SortedSet<int>(workspaceIds)], [.. all], [.. acl], permission);
     }
 }

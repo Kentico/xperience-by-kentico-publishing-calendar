@@ -12,7 +12,7 @@ import {
 } from "./calendarResults";
 import { PublishingCalendarPage } from "./publishingCalendarPage";
 
-// Workspace filter (workspaces under the content hub channel option) and "Only locked items".
+// Workspace filter (workspaces under the content hub channel option), "Only locked items", and "Waiting on my review".
 // Reads the LoadCalendar command responses for the previous, current, and next month (calendarResults.ts):
 // the `demo-data` setup project puts items around today.
 
@@ -205,5 +205,41 @@ test.describe.serial("publishing calendar locked filter", () => {
     await calendar.open();
     await expect(calendar.filterSection("status")).toBeVisible();
     await expect(calendar.filterSection("locked")).toHaveCount(0);
+  });
+});
+
+// "Waiting on my review" for the administrator: DancingGoat binds Administrator as full control on every workflow,
+// so every non-draft step counts, and administrators hold every content permission.
+test.describe("publishing calendar my review filter", () => {
+  test("administrator sees workflow items, never drafts", async ({ page }) => {
+    const calendar = new PublishingCalendarPage(page);
+    await calendar.open();
+    await expect(calendar.filterSection("my-review")).toHaveAttribute(
+      "data-expanded",
+      "true",
+    );
+
+    const range = await filterAroundToday(calendar, page, () =>
+      calendar.clickOption(calendar.myReviewFilter()),
+    );
+    await expect(calendar.filterPanel()).toHaveAttribute(
+      "data-active-count",
+      "1",
+    );
+
+    const items = itemsOf(range);
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.filter((i) => i.workflowStepName === "")).toEqual([]);
+    expect(items.filter((i) => i.status === "draft")).toEqual([]);
+    expect(items.some((i) => i.status === "in-workflow")).toBe(true);
+    expect(total(range)).toBe(items.length);
+
+    // Section Clear unchecks it
+    await calendar.filterSectionClear("my-review").click();
+    await calendar.waitForLoad();
+    await expect(calendar.filterSection("my-review")).toHaveAttribute(
+      "data-applied-count",
+      "0",
+    );
   });
 });

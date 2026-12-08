@@ -25,6 +25,8 @@ Research (2026-12-07, Xperience 31.11.0): `research-workspace-filter.md`, `resea
 - **My review step-role check**: `IWorkflowStepRoleArbiter` (`.Internal`), `CanWorkWithContentItemInStep(userId, stepId)` once per step (cached; not N+1), allowed step IDs passed into SQL as `IN (...)`. Exact Kentico rule; integration test in `update-xperience` guards the `.Internal` dependency.
 - **My review UI**: own filter section with one checkbox "Waiting on my review" (`FilterSection`), counted in active filters, reset by Clear.
 - **My review excludes Draft** (arbiter returns true for everyone in Draft; draft is not a review). (2026-12-08)
+- **Channel permission semantics** (2026-12-08): email/headless channel `View` = access channel + view its items; `Update` = change them (new drafts). Website: `View` (Access channel) = access; page `Display` = in tree, `Read` = view content, `Update` = new drafts / publish without workflow. So my review needs view access AND `Update`.
+- **CI repository + DB are test dependencies** (2026-12-08): changing them without test changes can break tests; expected, not a risk to track.
 - **"Only locked items" checkbox** (2026-12-08), same section style; checked hides non-locked items. See design notes.
 
 ## Design notes
@@ -45,3 +47,4 @@ Research (2026-12-07, Xperience 31.11.0): `research-workspace-filter.md`, `resea
 - 2026-12-07: research done; decisions recorded.
 - 2026-12-08: slice 1 (role-based visibility) built: per-request access scope, SQL visibility predicate in `Events` CTE, scoped channel/content type/workflow options, per-request workflow step counts; unit + DB integration (`DancingGoatDatabase`) + e2e restricted user tests.
 - 2026-12-08: slice 2 built: workspace filter under the content hub channel option (channel OR group, scoped options, hub/workspace checkbox interaction in STATUS) and "Only locked items" (setting-gated via `ISettingsService`); unit + e2e tests, DancingGoat content lock endpoint, filter panel screenshot.
+- 2026-12-08: slice 3 built: "Waiting on my review" (`OnlyAwaitingMyReview`, arbiter steps per request without Draft, content Update scope from the refactored permission-parameterized access scope; page Update needs Read per Kentico), Review filter section; unit + DB integration (arbiter via in-process Xperience init) + e2e (restricted role step role, page Update toggle endpoint, admin), screenshots regenerated.
