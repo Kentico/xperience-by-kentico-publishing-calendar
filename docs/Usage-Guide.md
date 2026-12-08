@@ -27,7 +27,7 @@ The calendar shows only what the user's roles can view. Administrators see every
 | Headless items | **View** (Access channel) for the headless channel |
 | Website pages | **Manage permissions** for the website channel (all pages), or **View** (Access channel) plus the **Display** page permission for the page |
 
-Filter options (channels, workspaces, content types, workflow steps) and every count (status totals, day counts, workflow step counts) follow the same rules, so hidden items aren't counted. **Display** is enough to list a page; opening its editor needs **Read**, which the editor checks. Names of the users who last modified items stay visible.
+Filter options (channels, workspaces, content types, workflow steps) and every count (status totals, day counts, workflow step counts) follow the same rules, so hidden items aren't counted. Workflows are listed only when they apply to a content type the user can see. **Display** is enough to list a page; opening its editor needs **Read**, which the editor checks. Names of the users who last modified items stay visible.
 
 ### Waiting on my review
 

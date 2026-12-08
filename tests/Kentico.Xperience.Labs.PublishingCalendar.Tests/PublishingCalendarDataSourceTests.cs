@@ -231,7 +231,7 @@ public class PublishingCalendarDataSourceTests
     private static readonly DateTimeOffset dayStart = DateTimeOffset.Parse("2026-11-01T00:00:00+01:00", CultureInfo.InvariantCulture);
 
     private static PublishingCalendarDay Day(int offset, string? key = null) =>
-        new(key ?? $"day-{offset}", dayStart.AddDays(offset), dayStart.AddDays(offset + 1));
+        new(key ?? dayStart.AddDays(offset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), dayStart.AddDays(offset), dayStart.AddDays(offset + 1));
 
     [Test]
     public void ValidateDays_Keeps_Calendar_Month()
@@ -255,19 +255,52 @@ public class PublishingCalendarDataSourceTests
         [
             Day(0),
             Day(1, key: ""),
-            new("reversed", dayStart.AddDays(1), dayStart),
-            new("too-long", dayStart, dayStart.AddHours(27)),
-            new("too-early", new DateTimeOffset(1899, 12, 31, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(1900, 1, 1, 0, 0, 0, TimeSpan.Zero)),
-            Day(2, key: "day-0"),
+            new("2026-12-01", dayStart.AddDays(1), dayStart),
+            new("2026-12-02", dayStart, dayStart.AddHours(27)),
+            new("1899-12-31", new DateTimeOffset(1899, 12, 31, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(1900, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+            Day(2, key: "2026-11-01"),
             Day(3),
         ];
 
-        Assert.That(PublishingCalendarDataSource.ValidateDays(days).Select(d => d.Key), Is.EqualTo(new[] { "day-0", "day-3" }));
+        Assert.That(PublishingCalendarDataSource.ValidateDays(days).Select(d => d.Key), Is.EqualTo(new[] { "2026-11-01", "2026-11-04" }));
+    }
+
+    [TestCase("day-0")]
+    [TestCase("2026-1-01")]
+    [TestCase("2026-13-01")]
+    [TestCase("2026-11-01x")]
+    [TestCase(" 2026-11-01")]
+    [TestCase("2026/11/01")]
+    public void ValidateDays_Drops_Keys_Not_In_Day_Format(string key) =>
+        Assert.That(PublishingCalendarDataSource.ValidateDays([Day(0, key)]), Is.Empty);
+
+    [Test]
+    public void ValidateDays_Drops_Oversized_Key() =>
+        Assert.That(PublishingCalendarDataSource.ValidateDays([Day(0, new string('x', 100_000))]), Is.Empty);
+
+    [Test]
+    public void BuildWorkflowContentTypeClause_Administrator_Adds_Nothing() =>
+        Assert.That(PublishingCalendarDataSource.BuildWorkflowContentTypeClause(administrator, []), Is.Empty);
+
+    [Test]
+    public void BuildWorkflowContentTypeClause_No_Visible_Types_Hides_All() =>
+        Assert.That(PublishingCalendarDataSource.BuildWorkflowContentTypeClause(Scope([1], [], []), []), Is.EqualTo(" AND 1 = 0"));
+
+    [Test]
+    public void BuildWorkflowOptionsQuery_Limits_To_Visible_Content_Types()
+    {
+        string query = PublishingCalendarDataSource.BuildWorkflowOptionsQuery(Scope([1], [], []), [5, 3, 5]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(query, Does.Contain("wct.ContentWorkflowContentTypeContentWorkflowID = w.ContentWorkflowID"));
+            Assert.That(query, Does.Contain("wct.ContentWorkflowContentTypeContentTypeID IN (5,3)"));
+        });
     }
 
     [Test]
     public void ValidateDays_Allows_Dst_Day() =>
-        Assert.That(PublishingCalendarDataSource.ValidateDays([new("dst", dayStart, dayStart.AddHours(25))]), Has.Length.EqualTo(1));
+        Assert.That(PublishingCalendarDataSource.ValidateDays([new("2026-11-01", dayStart, dayStart.AddHours(25))]), Has.Length.EqualTo(1));
 
     [Test]
     public void ValidateDays_Caps_Day_Count()
