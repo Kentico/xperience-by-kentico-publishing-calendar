@@ -9,7 +9,9 @@ Playwright (TypeScript) tests against a running DancingGoat site: the live site 
 | `demo-data` | `shared/demoData.setup.ts` | refreshes the DancingGoat demo data (content states and dates relative to today) before every other project |
 | `live-site` | `live-site/*.spec.ts` | public site behavior (widgets, sections, pages) |
 | `admin-setup` | `admin/auth.setup.ts` | signs in once and saves the session to `playwright/.auth/` |
-| `admin-tests` | `admin/*.spec.ts` | administration behavior, starting signed in |
+| `admin-tests` | `admin/*.spec.ts` | administration behavior, starting signed in; the locked filter spec turns content locking on and locks one item (DancingGoat `POST /api/demo-data/content-lock`), then restores both |
+| `restricted-setup` | `restricted/restricted.setup.ts` | creates or resets a non-administrator role and user (DancingGoat `POST /api/demo-data/restricted-user`; runtime only, not in the CI repository), signs in as that user |
+| `restricted-tests` | `restricted/*.spec.ts` | permission-scoped calendar for that user, compared with the administrator; "Waiting on my review" (toggles the role's page `Update` via `POST /api/demo-data/restricted-user/page-update`) |
 
 Page objects (`admin/*Page.ts`) hold selectors for UI this repository does not own, so an Xperience update that changes markup is fixed in one place.
 

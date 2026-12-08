@@ -24,8 +24,11 @@ import {
   type LanguageOption,
   type PublishingStatus,
   type WorkflowOption,
+  type WorkspaceOption,
   addDays,
   appendGroupItems,
+  contentHubChannelId,
+  countFilters,
   emptyFilters,
   formatRangeTitle,
   fromDayKey,
@@ -33,6 +36,7 @@ import {
   getContentTypeIcon,
   getCount,
   getDayGroups,
+  getWorkflowStepTotals,
   getLanguageIcon,
   getLanguageLabel,
   groupKey,
@@ -60,9 +64,15 @@ interface PublishingCalendarClientProperties {
   channels: ChannelOption[];
   languages: LanguageOption[];
   workflows: WorkflowOption[];
+  workspaces: WorkspaceOption[];
+  contentLockingEnabled: boolean;
 }
 
-const emptyData: CalendarData = { counts: new Map(), groups: new Map() };
+const emptyData: CalendarData = {
+  counts: new Map(),
+  groups: new Map(),
+  workflowStepCounts: [],
+};
 
 const views: { id: CalendarView; label: string }[] = [
   { id: "month", label: "Month" },
@@ -144,7 +154,7 @@ export const PublishingCalendarTemplate = (
     () => getRangeDayKeys(view, anchor),
     [view, anchor],
   );
-  const requestKey = `${loadDayKeys[0]}|${loadDayKeys[loadDayKeys.length - 1]}|${filters.contentTypeIds.join(",")}|${filters.channelIds.join(",")}|${filters.workflowStepIds.join(",")}|${filters.languageIds.join(",")}`;
+  const requestKey = `${loadDayKeys[0]}|${loadDayKeys[loadDayKeys.length - 1]}|${filters.contentTypeIds.join(",")}|${filters.channelIds.join(",")}|${filters.workspaceIds.join(",")}|${filters.workflowStepIds.join(",")}|${filters.languageIds.join(",")}|${filters.lockedOnly ? "locked" : ""}|${filters.onlyAwaitingMyReview ? "my-review" : ""}`;
 
   useEffect(() => {
     currentRequestKey.current = requestKey;
@@ -161,7 +171,9 @@ export const PublishingCalendarTemplate = (
       days: loadDayKeys.map(toDayParam),
       filters,
     }).then((result) => {
-      const loaded = toCalendarData(result ?? { counts: [], items: [] });
+      const loaded = toCalendarData(
+        result ?? { counts: [], items: [], workflowStepCounts: [] },
+      );
       cache.current.set(requestKey, loaded);
       if (currentRequestKey.current === requestKey) {
         setData(loaded);
@@ -234,6 +246,11 @@ export const PublishingCalendarTemplate = (
     return totals;
   }, [data, rangeDayKeys]);
 
+  const workflowStepTotals = useMemo(
+    () => getWorkflowStepTotals(data, rangeDayKeys),
+    [data, rangeDayKeys],
+  );
+
   const dayGroups = useMemo(
     () => getDayGroups(data, selectedDay, visibleStatuses),
     [data, selectedDay, visibleStatuses],
@@ -272,6 +289,20 @@ export const PublishingCalendarTemplate = (
     [props.channels],
   );
 
+  /** Workspaces under the content hub option; none when the content hub is not listed or one workspace is all there is */
+  const workspaceOptions = useMemo<FilterOption[]>(
+    () =>
+      props.workspaces.length > 1 &&
+      props.channels.some((c) => c.id === contentHubChannelId)
+        ? props.workspaces.map((w) => ({
+            id: w.id,
+            name: w.name,
+            icon: "xp-folder",
+          }))
+        : [],
+    [props.channels, props.workspaces],
+  );
+
   const languageOptions = useMemo<FilterOption[]>(
     () =>
       props.languages.map((l) => ({
@@ -291,10 +322,10 @@ export const PublishingCalendarTemplate = (
           id: s.id,
           name: s.name,
           icon: (s.icon || "xp-scheme-path-circles") as IconName,
-          count: s.count,
+          count: workflowStepTotals.get(s.id) ?? 0,
         })),
       })),
-    [props.workflows],
+    [props.workflows, workflowStepTotals],
   );
 
   const toggleStatus = useCallback((status: PublishingStatus) => {
@@ -309,12 +340,7 @@ export const PublishingCalendarTemplate = (
     });
   }, []);
 
-  const activeFilterCount =
-    hiddenStatuses.size +
-    filters.contentTypeIds.length +
-    filters.channelIds.length +
-    filters.languageIds.length +
-    filters.workflowStepIds.length;
+  const activeFilterCount = hiddenStatuses.size + countFilters(filters);
 
   const clearFilters = useCallback(() => {
     setHiddenStatuses(new Set());
@@ -422,7 +448,9 @@ export const PublishingCalendarTemplate = (
           contentTypeOptions={contentTypeOptions}
           languageOptions={languageOptions}
           channelOptions={channelOptions}
+          workspaceOptions={workspaceOptions}
           workflowStepGroups={workflowStepGroups}
+          contentLockingEnabled={props.contentLockingEnabled}
           OnToggleCollapsed={toggleFiltersCollapsed}
           OnToggleStatus={toggleStatus}
           OnChangeFilters={setFilters}

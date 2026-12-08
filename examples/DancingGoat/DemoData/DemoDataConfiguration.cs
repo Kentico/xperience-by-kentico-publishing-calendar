@@ -11,13 +11,27 @@ using Microsoft.Extensions.Logging;
 namespace DancingGoat.DemoData;
 
 /// <summary>
-/// Registers the demo data refresh endpoint (<see cref="DemoDataRefreshService"/>) in the Development and CI environments.
+/// Registers the demo data refresh endpoint (<see cref="DemoDataRefreshService"/>) and the restricted e2e user endpoints
+/// (<see cref="DemoDataRestrictedUserService"/>) and the content lock endpoints (<see cref="DemoDataContentLockService"/>)
+/// in the Development and CI environments.
 /// Called by 'scripts/Update-DemoData.ps1', the Aspire "Refresh demo data" command, and the e2e global setup.
 /// </summary>
 public static class DemoDataConfiguration
 {
     /// <summary>POST: refreshes the demo data and returns a <see cref="DemoDataRefreshSummary"/> as JSON.</summary>
     public const string ROUTE = "/api/demo-data/refresh";
+
+    /// <summary>POST: creates or resets the restricted e2e user (<see cref="DemoDataRestrictedUserService"/>); returns a <see cref="DemoDataRestrictedUserSummary"/> as JSON.</summary>
+    public const string RESTRICTED_USER_ROUTE = "/api/demo-data/restricted-user";
+
+    /// <summary>POST (enabled): grants or takes away the restricted e2e role page <c>Update</c> on the website channel root.</summary>
+    public const string RESTRICTED_USER_PAGE_UPDATE_ROUTE = "/api/demo-data/restricted-user/page-update";
+
+    /// <summary>POST: turns content locking on and locks one reusable item (<see cref="DemoDataContentLockService"/>); returns a <see cref="DemoDataContentLockSummary"/> as JSON.</summary>
+    public const string CONTENT_LOCK_ROUTE = "/api/demo-data/content-lock";
+
+    /// <summary>POST (contentItemId, languageName, settingEnabled): unlocks the item and restores the content locking setting.</summary>
+    public const string CONTENT_LOCK_RESTORE_ROUTE = "/api/demo-data/content-lock/restore";
 
     /// <summary>
     /// Required request header (any value). Browsers cannot send it cross-origin without a CORS preflight,
@@ -37,6 +51,8 @@ public static class DemoDataConfiguration
         if (IsEnabled(builder.Environment))
         {
             builder.Services.AddTransient<DemoDataRefreshService>();
+            builder.Services.AddTransient<DemoDataRestrictedUserService>();
+            builder.Services.AddTransient<DemoDataContentLockService>();
         }
     }
 
@@ -74,6 +90,98 @@ public static class DemoDataConfiguration
                 logger.LogError(exception, "Demo data refresh failed.");
 
                 return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Demo data refresh failed");
+            }
+        });
+
+        MapRestrictedUser(app);
+        MapContentLock(app);
+    }
+
+
+    private static void MapContentLock(WebApplication app)
+    {
+        app.MapPost(CONTENT_LOCK_ROUTE, async (HttpContext context, DemoDataContentLockService service, ILogger<DemoDataContentLockService> logger) =>
+        {
+            if (!IsLoopback(context) || !context.Request.Headers.ContainsKey(HEADER_NAME))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            try
+            {
+                return Results.Json(await service.Lock(CancellationToken.None));
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Content lock setup failed.");
+
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Content lock setup failed");
+            }
+        });
+
+        app.MapPost(CONTENT_LOCK_RESTORE_ROUTE, async (HttpContext context, int contentItemId, string languageName, bool settingEnabled,
+            DemoDataContentLockService service, ILogger<DemoDataContentLockService> logger) =>
+        {
+            if (!IsLoopback(context) || !context.Request.Headers.ContainsKey(HEADER_NAME))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            try
+            {
+                await service.Restore(contentItemId, languageName, settingEnabled, CancellationToken.None);
+
+                return Results.Ok();
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Content lock restore failed.");
+
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Content lock restore failed");
+            }
+        });
+    }
+
+
+    private static void MapRestrictedUser(WebApplication app)
+    {
+        app.MapPost(RESTRICTED_USER_ROUTE, async (HttpContext context, DemoDataRestrictedUserService service, ILogger<DemoDataRestrictedUserService> logger) =>
+        {
+            if (!IsLoopback(context) || !context.Request.Headers.ContainsKey(HEADER_NAME))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            try
+            {
+                return Results.Json(await service.Setup(CancellationToken.None));
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Restricted e2e user setup failed.");
+
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Restricted e2e user setup failed");
+            }
+        });
+
+        app.MapPost(RESTRICTED_USER_PAGE_UPDATE_ROUTE, async (HttpContext context, bool enabled, DemoDataRestrictedUserService service, ILogger<DemoDataRestrictedUserService> logger) =>
+        {
+            if (!IsLoopback(context) || !context.Request.Headers.ContainsKey(HEADER_NAME))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            try
+            {
+                await service.SetPageUpdate(enabled, CancellationToken.None);
+
+                return Results.Ok();
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Restricted e2e user page Update change failed.");
+
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Restricted e2e user page Update change failed");
             }
         });
     }

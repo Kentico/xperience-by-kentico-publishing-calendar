@@ -70,10 +70,11 @@ Review `git status --short examples/DancingGoat/App_Data/CIRepository`: changes 
 ## 8. Validate
 
 1. `dotnet test --configuration Release --no-build`
-2. `dotnet format --no-restore --verify-no-changes`
-3. In each `src/*/Client`: `npm run typecheck`, `npm run lint`, and `npm run format:check`
+2. `dotnet test --configuration Release --no-build --filter TestCategory=DancingGoatDatabase` against the updated local database: guards the calendar's copy of internal Xperience permission logic (channel application names, page ACL tables, page `Update` needing `Read`) and the `.Internal` `IWorkflowStepRoleArbiter` behind "Waiting on my review" (`ReviewScopeDatabaseTests` initializes Xperience in the test process). A failure means Kentico changed it: fix `PublishingCalendarAccessScope` / `BuildVisibilityClause` / `PublishingCalendarReviewScope`, don't loosen the test.
+3. `dotnet format --no-restore --verify-no-changes`
+4. In each `src/*/Client`: `npm run typecheck`, `npm run lint`, and `npm run format:check`
 
-Done when all three pass.
+Done when all four pass.
 
 ## 9. Update docs
 

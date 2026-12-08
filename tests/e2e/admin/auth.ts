@@ -24,14 +24,27 @@ const submitSelectors = [
   '[data-testid="signInButton"]',
 ];
 
-// Built-in applications present in every instance; visible only when signed in.
+// Applications visible only when signed in: built-in ones every administrator sees, and the
+// publishing calendar, which the restricted e2e user's role grants.
 export const adminShellSelectors = [
   'a[aria-label="System"]',
   'a[aria-label="Content hub"]',
   'a[aria-label="Settings"]',
+  'a[aria-label="Publishing calendar (Labs)"]',
 ];
 
-export async function signInToAdmin(page: Page): Promise<void> {
+export interface AdminCredentials {
+  username: string;
+  password: string;
+}
+
+export async function signInToAdmin(
+  page: Page,
+  credentials: AdminCredentials = {
+    username: adminUsername,
+    password: adminPassword,
+  },
+): Promise<void> {
   await page.goto(adminBaseUrl);
 
   if (await isVisibleWithin(page, adminShellSelectors, 2_000)) {
@@ -49,8 +62,8 @@ export async function signInToAdmin(page: Page): Promise<void> {
     30_000,
   );
 
-  await usernameInput.fill(adminUsername);
-  await passwordInput.fill(adminPassword);
+  await usernameInput.fill(credentials.username);
+  await passwordInput.fill(credentials.password);
   await (await waitForAnyVisible(page, submitSelectors, 5_000)).click();
 
   await expect

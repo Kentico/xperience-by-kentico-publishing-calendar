@@ -40,7 +40,8 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
 
     /// <summary>
     /// Every calendar entry for a metadata row: the activity (or scheduled publish) entry and the scheduled
-    /// unpublish entry, bucketed into the requested client days and filtered by content type / channel / workflow step / language.
+    /// unpublish entry, bucketed into the requested client days and filtered by content type / channel + workspace / workflow step / language / lock
+    /// and the user's access scope (<see cref="BuildVisibilityClause"/>).
     /// </summary>
     private const string EVENTS_CTE = """
         Days AS (
@@ -51,7 +52,8 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
                 lm.ContentItemLanguageMetadataID AS MetadataID,
                 e.EventDate,
                 e.Status,
-                d.DayKey
+                d.DayKey,
+                lm.ContentItemLanguageMetadataContentWorkflowStepID AS WorkflowStepID
             FROM CMS_ContentItemLanguageMetadata lm
             INNER JOIN CMS_ContentItem ci
                 ON lm.ContentItemLanguageMetadataContentItemID = ci.ContentItemID
@@ -75,6 +77,27 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             WHERE e.EventDate >= @RangeStart AND e.EventDate < @RangeEnd
             {1}
         )
+        """;
+
+    /// <summary>
+    /// The item is a web page whose effective ACL (<c>CMS_WebPageAclMapping</c> holds the flattened inheritance) grants
+    /// one of the user's roles the permission in parameter <c>{0}</c>. Copy of Kentico's internal
+    /// <c>ContentItemAclPermissionsEvaluator</c> query. Use <see cref="BuildWebPageAclExists"/>.
+    /// </summary>
+    internal const string WEB_PAGE_ACL_EXISTS = """
+        EXISTS (
+            SELECT 1
+            FROM CMS_WebPageItem aclp
+            INNER JOIN CMS_WebPageAclMapping aclm
+                ON aclm.WebPageAclMappingWebPageItemID = aclp.WebPageItemID
+            INNER JOIN CMS_WebPageAclRole aclr
+                ON aclr.WebPageAclRoleWebPageAclID = aclm.WebPageAclMappingWebPageAclID
+            INNER JOIN CMS_UserRole aclur
+                ON aclur.RoleID = aclr.WebPageAclRoleRoleID AND aclur.UserID = @UserID
+            INNER JOIN CMS_WebPageAclRolePermission aclrp
+                ON aclrp.WebPageAclRolePermissionWebPageAclRoleID = aclr.WebPageAclRoleID
+                AND aclrp.WebPageAclRolePermissionPermissionName = {0}
+            WHERE aclp.WebPageItemContentItemID = ci.ContentItemID)
         """;
 
     private const string DETAIL_COLUMNS = """
@@ -143,22 +166,23 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
 
     /// <summary>
     /// Per day/status counts for all requested days plus the first items of each day/status group
-    /// (<see cref="PUBLISHED_ITEMS_PER_DAY"/> for published, <see cref="ITEMS_PER_DAY_CAP"/> otherwise).
+    /// (<see cref="PUBLISHED_ITEMS_PER_DAY"/> for published, <see cref="ITEMS_PER_DAY_CAP"/> otherwise),
+    /// plus per day workflow step counts (<see cref="BuildWorkflowStepCountsQuery"/>).
     /// </summary>
-    public async Task<PublishingCalendarResult> LoadCalendar(LoadCalendarParams commandParams, CancellationToken cancellationToken)
+    public async Task<PublishingCalendarResult> LoadCalendar(LoadCalendarParams commandParams, PublishingCalendarAccessScope scope, PublishingCalendarReviewScope? review, CancellationToken cancellationToken)
     {
         var days = ValidateDays(commandParams.Days);
         if (days.Length == 0 || !AreFiltersValid(commandParams.Filters))
         {
-            return new([], []);
+            return new([], [], []);
         }
 
-        var parameters = CreateBaseParameters(days);
+        var parameters = CreateBaseParameters(days, scope, review);
         parameters.Add("@PublishedCap", PUBLISHED_ITEMS_PER_DAY);
         parameters.Add("@Cap", ITEMS_PER_DAY_CAP);
 
         string query = $"""
-            WITH {BuildEventsCte(days, commandParams.Filters)},
+            WITH {BuildEventsCte(days, commandParams.Filters, scope, review)},
             Ranked AS (
                 SELECT
                     MetadataID, EventDate, Status, DayKey,
@@ -172,7 +196,8 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             FROM Ranked r
             {DETAIL_JOINS}
             WHERE r.RowNumber <= CASE WHEN r.Status = 'published' THEN @PublishedCap ELSE @Cap END
-            ORDER BY r.EventDate, r.MetadataID
+            ORDER BY r.EventDate, r.MetadataID;
+            {BuildWorkflowStepCountsQuery(days, commandParams.Filters, scope, review)}
             """;
 
         await using var reader = await ConnectionHelper.ExecuteReaderAsync(query, parameters, QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
@@ -187,15 +212,35 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             counts[(item.Day, item.Status)] = reader.GetInt32("GroupTotal");
         }
 
+        var stepCounts = new List<PublishingCalendarWorkflowStepCount>();
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            stepCounts.Add(new(reader.GetString("DayKey"), reader.GetInt32("WorkflowStepID"), reader.GetInt32("ItemCount")));
+        }
+
         return new(
             [.. counts.Select(c => new PublishingCalendarDayStatusCount(c.Key.Day, c.Key.Status, c.Value))],
-            [.. items.DistinctBy(e => e.Id)]);
+            [.. items.DistinctBy(e => e.Id)],
+            stepCounts);
     }
+
+    /// <summary>
+    /// Calendar entries per day and workflow step: same days, access scope, and filters as the calendar, except the
+    /// workflow step filter itself, so each step shows how many entries selecting it would add (like the status totals).
+    /// </summary>
+    internal static string BuildWorkflowStepCountsQuery(PublishingCalendarDay[] days, PublishingCalendarFilters? filters, PublishingCalendarAccessScope scope, PublishingCalendarReviewScope? review = null) => $"""
+        WITH {BuildEventsCte(days, filters is null ? null : filters with { WorkflowStepIds = null }, scope, review)}
+        SELECT DayKey, WorkflowStepID, COUNT(*) AS ItemCount
+        FROM Events
+        WHERE WorkflowStepID IS NOT NULL
+        GROUP BY DayKey, WorkflowStepID
+        """;
 
     /// <summary>
     /// A page of items for one day and status, ordered like <see cref="LoadCalendar"/>.
     /// </summary>
-    public async Task<PublishingCalendarDayItemsResult> LoadDayItems(LoadDayItemsParams commandParams, CancellationToken cancellationToken)
+    public async Task<PublishingCalendarDayItemsResult> LoadDayItems(LoadDayItemsParams commandParams, PublishingCalendarAccessScope scope, PublishingCalendarReviewScope? review, CancellationToken cancellationToken)
     {
         var days = ValidateDays([commandParams.Day]);
         if (days.Length == 0
@@ -205,13 +250,13 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             return new(0, []);
         }
 
-        var parameters = CreateBaseParameters(days);
+        var parameters = CreateBaseParameters(days, scope, review);
         parameters.Add("@Status", commandParams.Status);
         parameters.Add("@Skip", Math.Max(0, commandParams.Skip));
         parameters.Add("@Take", Math.Clamp(commandParams.Take, 1, ITEMS_PER_DAY_CAP));
 
         string query = $"""
-            WITH {BuildEventsCte(days, commandParams.Filters)},
+            WITH {BuildEventsCte(days, commandParams.Filters, scope, review)},
             Ranked AS (
                 SELECT MetadataID, EventDate, Status, DayKey, COUNT(*) OVER () AS GroupTotal
                 FROM Events
@@ -240,17 +285,22 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
         return new(total, [.. items.DistinctBy(e => e.Id)]);
     }
 
-    /// <summary>Content types that have at least one content item.</summary>
-    public static async Task<IReadOnlyList<PublishingCalendarContentTypeOption>> LoadContentTypeOptions(CancellationToken cancellationToken)
+    /// <summary>Content types that have at least one content item the user can see.</summary>
+    public static async Task<IReadOnlyList<PublishingCalendarContentTypeOption>> LoadContentTypeOptions(PublishingCalendarAccessScope scope, CancellationToken cancellationToken)
     {
-        const string query = """
+        string query = $"""
             SELECT c.ClassID, c.ClassDisplayName, c.ClassIconClass
             FROM CMS_Class c
-            WHERE EXISTS (SELECT 1 FROM CMS_ContentItem ci WHERE ci.ContentItemContentTypeID = c.ClassID)
+            WHERE EXISTS (
+                SELECT 1 FROM CMS_ContentItem ci
+                WHERE ci.ContentItemContentTypeID = c.ClassID{BuildVisibilityClause(scope)})
             ORDER BY c.ClassDisplayName
             """;
 
-        await using var reader = await ConnectionHelper.ExecuteReaderAsync(query, [], QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
+        var parameters = new QueryDataParameters();
+        AddScopeParameters(parameters, scope);
+
+        await using var reader = await ConnectionHelper.ExecuteReaderAsync(query, parameters, QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
 
         var options = new List<PublishingCalendarContentTypeOption>();
         while (await reader.ReadAsync(cancellationToken))
@@ -264,27 +314,54 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
         return options;
     }
 
-    /// <summary>All channels plus the content hub (reusable items) pseudo channel.</summary>
-    public static async Task<IReadOnlyList<PublishingCalendarChannelOption>> LoadChannelOptions(CancellationToken cancellationToken)
+    /// <summary>
+    /// Channels the user can see items of, plus the content hub (reusable items) pseudo channel when the user can view
+    /// at least one workspace.
+    /// </summary>
+    public static async Task<IReadOnlyList<PublishingCalendarChannelOption>> LoadChannelOptions(PublishingCalendarAccessScope scope, CancellationToken cancellationToken)
     {
-        const string query = """
+        var options = new List<PublishingCalendarChannelOption>();
+        if (scope.IsAdministrator || scope.WorkspaceIds.Count > 0)
+        {
+            options.Add(new(PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID, "Content hub (reusable)", ""));
+        }
+
+        string query = $"""
             SELECT ChannelID, ChannelDisplayName, ChannelType
             FROM CMS_Channel
+            {BuildChannelOptionsWhere(scope)}
             ORDER BY ChannelDisplayName
             """;
 
         await using var reader = await ConnectionHelper.ExecuteReaderAsync(query, [], QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
 
-        var options = new List<PublishingCalendarChannelOption>
-        {
-            new(PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID, "Content hub (reusable)", "")
-        };
         while (await reader.ReadAsync(cancellationToken))
         {
             options.Add(new(
                 reader.GetInt32("ChannelID"),
                 reader.GetString("ChannelDisplayName"),
                 GetStringOrEmpty(reader, "ChannelType")));
+        }
+
+        return options;
+    }
+
+    /// <summary>Workspaces the user can view (administrators: all), by display name.</summary>
+    public static async Task<IReadOnlyList<PublishingCalendarWorkspaceOption>> LoadWorkspaceOptions(PublishingCalendarAccessScope scope, CancellationToken cancellationToken)
+    {
+        string query = $"""
+            SELECT WorkspaceID, WorkspaceDisplayName
+            FROM CMS_Workspace
+            {BuildWorkspaceOptionsWhere(scope)}
+            ORDER BY WorkspaceDisplayName
+            """;
+
+        await using var reader = await ConnectionHelper.ExecuteReaderAsync(query, [], QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
+
+        var options = new List<PublishingCalendarWorkspaceOption>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            options.Add(new(reader.GetInt32("WorkspaceID"), reader.GetString("WorkspaceDisplayName")));
         }
 
         return options;
@@ -316,30 +393,27 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
     }
 
     /// <summary>
-    /// Workflows with their steps (step order) and how many variants are currently in each step.
-    /// Final steps are only listed when something is in them; workflows without listed steps are omitted.
+    /// Workflows with their steps (step order). Final steps are only listed when a variant the user can see is in them;
+    /// workflows without listed steps are omitted. Counts come per request with <see cref="LoadCalendar"/>.
     /// </summary>
-    public static async Task<IReadOnlyList<PublishingCalendarWorkflowOption>> LoadWorkflowOptions(CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<PublishingCalendarWorkflowOption>> LoadWorkflowOptions(PublishingCalendarAccessScope scope, CancellationToken cancellationToken)
     {
-        const string query = """
+        string query = $"""
             SELECT
                 w.ContentWorkflowID,
                 w.ContentWorkflowDisplayName,
                 s.ContentWorkflowStepID,
                 s.ContentWorkflowStepDisplayName,
-                s.ContentWorkflowStepIconClass,
-                COALESCE(sc.ItemCount, 0) AS ItemCount
+                s.ContentWorkflowStepIconClass
             FROM CMS_ContentWorkflow w
             INNER JOIN CMS_ContentWorkflowStep s
                 ON s.ContentWorkflowStepWorkflowID = w.ContentWorkflowID
-            LEFT JOIN (
-                SELECT ContentItemLanguageMetadataContentWorkflowStepID AS StepID, COUNT(*) AS ItemCount
-                FROM CMS_ContentItemLanguageMetadata
-                WHERE ContentItemLanguageMetadataContentWorkflowStepID IS NOT NULL
-                GROUP BY ContentItemLanguageMetadataContentWorkflowStepID
-            ) sc
-                ON sc.StepID = s.ContentWorkflowStepID
-            WHERE s.ContentWorkflowStepType <> @FinalWorkflowStep OR sc.ItemCount > 0
+            WHERE s.ContentWorkflowStepType <> @FinalWorkflowStep OR EXISTS (
+                SELECT 1
+                FROM CMS_ContentItemLanguageMetadata lm
+                INNER JOIN CMS_ContentItem ci
+                    ON lm.ContentItemLanguageMetadataContentItemID = ci.ContentItemID
+                WHERE lm.ContentItemLanguageMetadataContentWorkflowStepID = s.ContentWorkflowStepID{BuildVisibilityClause(scope)})
             ORDER BY w.ContentWorkflowDisplayName, w.ContentWorkflowID, s.ContentWorkflowStepOrder
             """;
 
@@ -347,6 +421,7 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
         {
             { "@FinalWorkflowStep", (int)ContentWorkflowStepType.SystemFinal },
         };
+        AddScopeParameters(parameters, scope);
 
         await using var reader = await ConnectionHelper.ExecuteReaderAsync(query, parameters, QueryTypeEnum.SQLQuery, CommandBehavior.Default, cancellationToken);
 
@@ -362,8 +437,7 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             workflows[^1].Steps.Add(new(
                 reader.GetInt32("ContentWorkflowStepID"),
                 GetStringOrEmpty(reader, "ContentWorkflowStepDisplayName"),
-                GetStringOrEmpty(reader, "ContentWorkflowStepIconClass"),
-                reader.GetInt32("ItemCount")));
+                GetStringOrEmpty(reader, "ContentWorkflowStepIconClass")));
         }
 
         return [.. workflows.Select(w => new PublishingCalendarWorkflowOption(w.Id, w.Name, w.Steps))];
@@ -398,10 +472,10 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
     /// <summary>Each filter list is at most <see cref="MAX_FILTER_IDS"/> IDs.</summary>
     internal static bool AreFiltersValid(PublishingCalendarFilters? filters) =>
         filters is null
-        || new[] { filters.ContentTypeIds, filters.ChannelIds, filters.WorkflowStepIds, filters.LanguageIds }
+        || new[] { filters.ContentTypeIds, filters.ChannelIds, filters.WorkflowStepIds, filters.LanguageIds, filters.WorkspaceIds }
             .All(ids => ids is null || ids.Length <= MAX_FILTER_IDS);
 
-    internal static QueryDataParameters CreateBaseParameters(PublishingCalendarDay[] days)
+    internal static QueryDataParameters CreateBaseParameters(PublishingCalendarDay[] days, PublishingCalendarAccessScope scope, PublishingCalendarReviewScope? review = null)
     {
         var parameters = new QueryDataParameters
         {
@@ -419,18 +493,135 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             parameters.Add($"@DayEnd{i}", days[i].End.LocalDateTime);
         }
 
+        AddScopeParameters(parameters, scope);
+        if (review is not null)
+        {
+            AddScopeParameters(parameters, review.UpdateScope);
+        }
+
         return parameters;
     }
 
-    internal static string BuildEventsCte(PublishingCalendarDay[] days, PublishingCalendarFilters? filters)
+    /// <summary>
+    /// Parameters <see cref="BuildVisibilityClause"/> uses: <c>@UserID</c> and one per page ACL permission
+    /// (<see cref="WebPageAclParameterName"/>); none for administrators. Safe to call for several scopes of the same user.
+    /// </summary>
+    internal static void AddScopeParameters(QueryDataParameters parameters, PublishingCalendarAccessScope scope)
+    {
+        if (scope.IsAdministrator)
+        {
+            return;
+        }
+
+        AddOnce(parameters, "@UserID", scope.UserId);
+        foreach (string permission in scope.PageAclPermissions)
+        {
+            AddOnce(parameters, WebPageAclParameterName(permission), permission);
+        }
+    }
+
+    private static void AddOnce(QueryDataParameters parameters, string name, object value)
+    {
+        if (!parameters.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            parameters.Add(name, value);
+        }
+    }
+
+    /// <summary>Parameter holding a page ACL permission name, e.g. <c>@WebPageAclDisplay</c>. Permission names are letters only.</summary>
+    internal static string WebPageAclParameterName(string permission) =>
+        !string.IsNullOrEmpty(permission) && permission.All(char.IsAsciiLetter)
+            ? $"@WebPageAcl{permission}"
+            : throw new ArgumentException($"Unexpected page permission name '{permission}'.", nameof(permission));
+
+    /// <summary>The item is a web page whose effective ACL grants one of the user's roles <paramref name="permission"/>.</summary>
+    internal static string BuildWebPageAclExists(string permission) =>
+        string.Format(CultureInfo.InvariantCulture, WEB_PAGE_ACL_EXISTS, WebPageAclParameterName(permission));
+
+    internal static string BuildEventsCte(PublishingCalendarDay[] days, PublishingCalendarFilters? filters, PublishingCalendarAccessScope scope, PublishingCalendarReviewScope? review = null)
     {
         string values = string.Join(", ", days.Select((_, i) => $"(@DayKey{i}, @DayStart{i}, @DayEnd{i})"));
 
-        return string.Format(CultureInfo.InvariantCulture, EVENTS_CTE, values, BuildFilterClause(filters));
+        return string.Format(CultureInfo.InvariantCulture, EVENTS_CTE, values, BuildFilterClause(filters, scope, review));
     }
 
-    /// <summary>OR within a filter, AND across filters. IDs are integers, so inlining them is injection safe.</summary>
-    internal static string BuildFilterClause(PublishingCalendarFilters? filters)
+    /// <summary>
+    /// Items the user holds the scope's permission for (see <see cref="PublishingCalendarAccessScope"/>): <c>View</c> for what
+    /// the calendar shows, <c>Update</c> for "Waiting on my review". Uses only the <c>ci</c> (CMS_ContentItem) alias.
+    /// Empty for administrators; <c>1 = 0</c> when nothing is permitted (never <c>IN ()</c>).
+    /// IDs are integers, so inlining them is injection safe; the user ID and page permission names are parameters.
+    /// </summary>
+    internal static string BuildVisibilityClause(PublishingCalendarAccessScope scope)
+    {
+        if (scope.IsAdministrator)
+        {
+            return "";
+        }
+
+        var conditions = new List<string>();
+        if (scope.WorkspaceIds.Count > 0)
+        {
+            conditions.Add($"(ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN ({JoinIds(scope.WorkspaceIds)}))");
+        }
+        if (scope.ChannelIds.Count > 0)
+        {
+            conditions.Add($"ci.ContentItemChannelID IN ({JoinIds(scope.ChannelIds)})");
+        }
+        if (scope.AclChannelIds.Count > 0)
+        {
+            string acl = string.Join(" AND ", scope.PageAclPermissions.Select(BuildWebPageAclExists));
+            conditions.Add($"(ci.ContentItemChannelID IN ({JoinIds(scope.AclChannelIds)}) AND {acl})");
+        }
+
+        return conditions.Count == 0 ? " AND 1 = 0" : $" AND ({string.Join(" OR ", conditions)})";
+    }
+
+    /// <summary>
+    /// "Waiting on my review": the variant is in a step the user can work in, and the user holds content <c>Update</c>
+    /// (<see cref="PublishingCalendarReviewScope"/>). No steps, or no review scope, matches nothing.
+    /// </summary>
+    internal static string BuildReviewClause(PublishingCalendarReviewScope? review) =>
+        review is null || review.StepIds.Count == 0
+            ? " AND 1 = 0"
+            : $" AND lm.ContentItemLanguageMetadataContentWorkflowStepID IN ({JoinIds(review.StepIds)}){BuildVisibilityClause(review.UpdateScope)}";
+
+    /// <summary>Channel options filter: none for administrators, else the channels the user can see items of.</summary>
+    internal static string BuildChannelOptionsWhere(PublishingCalendarAccessScope scope)
+    {
+        if (scope.IsAdministrator)
+        {
+            return "";
+        }
+
+        int[] channelIds = [.. scope.VisibleChannelIds];
+
+        return channelIds.Length == 0 ? "WHERE 1 = 0" : $"WHERE ChannelID IN ({JoinIds(channelIds)})";
+    }
+
+    /// <summary>Workspace options filter: none for administrators, else the workspaces with Content hub <c>View</c>.</summary>
+    internal static string BuildWorkspaceOptionsWhere(PublishingCalendarAccessScope scope)
+    {
+        if (scope.IsAdministrator)
+        {
+            return "";
+        }
+
+        return scope.WorkspaceIds.Count == 0 ? "WHERE 1 = 0" : $"WHERE WorkspaceID IN ({JoinIds(scope.WorkspaceIds)})";
+    }
+
+    /// <summary>
+    /// Filters as the query applies them: <c>LockedOnly</c> is dropped when content locking is off
+    /// (Xperience then treats every item as unlocked).
+    /// </summary>
+    internal static PublishingCalendarFilters? ApplyContentLocking(PublishingCalendarFilters? filters, bool contentLockingEnabled) =>
+        contentLockingEnabled || filters is null || !filters.LockedOnly ? filters : filters with { LockedOnly = false };
+
+    /// <summary>
+    /// OR within a filter, AND across filters, then the access scope (<see cref="BuildVisibilityClause"/>).
+    /// Workspace IDs join the channel filter's OR group (content hub items only). <c>OnlyAwaitingMyReview</c> adds
+    /// <see cref="BuildReviewClause"/> for <paramref name="review"/>. IDs are integers, so inlining them is injection safe.
+    /// </summary>
+    internal static string BuildFilterClause(PublishingCalendarFilters? filters, PublishingCalendarAccessScope scope, PublishingCalendarReviewScope? review = null)
     {
         var clause = new StringBuilder();
 
@@ -440,8 +631,10 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             clause.Append(CultureInfo.InvariantCulture, $" AND ci.ContentItemContentTypeID IN ({JoinIds(contentTypeIds)})");
         }
 
+        // Channels and workspaces are one filter: (selected channels) OR (content hub AND workspace IN selected)
         int[] channelIds = filters?.ChannelIds ?? [];
-        if (channelIds.Length > 0)
+        int[] workspaceIds = filters?.WorkspaceIds ?? [];
+        if (channelIds.Length > 0 || workspaceIds.Length > 0)
         {
             var conditions = new List<string>();
             int[] realChannelIds = [.. channelIds.Where(id => id != PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID)];
@@ -452,6 +645,10 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
             if (channelIds.Contains(PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID))
             {
                 conditions.Add("ci.ContentItemChannelID IS NULL");
+            }
+            else if (workspaceIds.Length > 0)
+            {
+                conditions.Add($"(ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN ({JoinIds(workspaceIds)}))");
             }
             clause.Append(CultureInfo.InvariantCulture, $" AND ({string.Join(" OR ", conditions)})");
         }
@@ -467,6 +664,18 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
         {
             clause.Append(CultureInfo.InvariantCulture, $" AND lm.ContentItemLanguageMetadataContentLanguageID IN ({JoinIds(languageIds)})");
         }
+
+        if (filters?.LockedOnly == true)
+        {
+            clause.Append(" AND lm.ContentItemLanguageMetadataLockedByUserID IS NOT NULL");
+        }
+
+        if (filters?.OnlyAwaitingMyReview == true)
+        {
+            clause.Append(BuildReviewClause(review));
+        }
+
+        clause.Append(BuildVisibilityClause(scope));
 
         return clause.ToString();
     }
