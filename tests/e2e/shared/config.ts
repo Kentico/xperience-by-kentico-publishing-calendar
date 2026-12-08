@@ -40,6 +40,21 @@ export const adminStorageStatePath = path.resolve(
   "../playwright/.auth/admin.json",
 );
 
+// Non-administrator created by the `restricted-setup` project (restricted/restricted.setup.ts) through DancingGoat's
+// POST /api/demo-data/restricted-user (examples/DancingGoat/DemoData/DemoDataRestrictedUserService.cs). Local test
+// user; same password as the administrator.
+export const restrictedPassword = adminPassword;
+
+// Storage state and fixture summary written by `restricted-setup`, reused by `restricted-tests`.
+export const restrictedStorageStatePath = path.resolve(
+  __dirname,
+  "../playwright/.auth/restricted.json",
+);
+export const restrictedFixturePath = path.resolve(
+  __dirname,
+  "../playwright/.auth/restricted-fixture.json",
+);
+
 export const webServerCommand =
   process.env.E2E_WEB_SERVER_COMMAND ??
   `dotnet run --project "${dancingGoatPath}"`;

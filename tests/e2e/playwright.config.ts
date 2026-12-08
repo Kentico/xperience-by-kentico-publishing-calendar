@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import {
   adminStorageStatePath,
   appBaseUrl,
+  restrictedStorageStatePath,
   webServerCommand,
   webServerTimeoutMs,
 } from "./shared/config";
@@ -50,6 +51,22 @@ export default defineConfig({
       },
       testMatch: /[\\/]admin[\\/].*\.spec\.ts/,
       dependencies: ["admin-setup"],
+    },
+    // Non-administrator role + user (created at runtime, not in the CI repository) for permission-scoped views
+    {
+      name: "restricted-setup",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /[\\/]restricted[\\/]restricted\.setup\.ts/,
+      dependencies: ["demo-data"],
+    },
+    {
+      name: "restricted-tests",
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: restrictedStorageStatePath,
+      },
+      testMatch: /[\\/]restricted[\\/].*\.spec\.ts/,
+      dependencies: ["restricted-setup", "admin-setup"],
     },
   ],
 

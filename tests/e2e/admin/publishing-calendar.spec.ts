@@ -359,6 +359,9 @@ test.describe("publishing calendar", () => {
     await calendar.open();
     await calendar.setFilterSectionExpanded("workflow-step", true);
 
+    // Step counts cover the shown range, so sum the months around today
+    const stepCounts = await calendar.workflowStepCountsAroundToday();
+
     const groups = await calendar.workflowGroups().all();
     expect(groups.length).toBeGreaterThanOrEqual(3);
 
@@ -369,13 +372,8 @@ test.describe("publishing calendar", () => {
       expect(options.length).toBeGreaterThanOrEqual(3);
 
       for (const option of options.slice(1, -1)) {
-        const count = Number(
-          await option
-            .getByTestId(
-              "publishing-calendar-workflow-step-filter-option-count",
-            )
-            .textContent(),
-        );
+        const count =
+          stepCounts.get((await option.getAttribute("data-id")) ?? "") ?? 0;
         expect(
           count,
           (await option.textContent()) ?? "",

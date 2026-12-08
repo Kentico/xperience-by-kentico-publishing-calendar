@@ -43,9 +43,17 @@ export interface DayStatusCount {
   count: number;
 }
 
+/** Calendar entries on a day whose variant is in a workflow step (all filters but the step filter, plus permissions) */
+export interface WorkflowStepCount {
+  day: string;
+  stepId: number;
+  count: number;
+}
+
 export interface CalendarResult {
   counts: DayStatusCount[];
   items: PublishingCalendarEvent[];
+  workflowStepCounts: WorkflowStepCount[];
 }
 
 export interface DayItemsResult {
@@ -79,8 +87,6 @@ export interface WorkflowStepOption {
   id: number;
   name: string;
   icon: string;
-  /** Language variants currently in the step */
-  count: number;
 }
 
 export interface WorkflowOption {
@@ -89,19 +95,93 @@ export interface WorkflowOption {
   steps: WorkflowStepOption[];
 }
 
+export interface WorkspaceOption {
+  id: number;
+  name: string;
+}
+
 export interface CalendarFilters {
   contentTypeIds: number[];
+  /** Includes contentHubChannelId for every reusable item */
   channelIds: number[];
+  /** Part of the channel filter: reusable items of these workspaces (only while the whole content hub is not selected) */
+  workspaceIds: number[];
   workflowStepIds: number[];
   languageIds: number[];
+  /** Only locked items; ignored by the server when content locking is off */
+  lockedOnly: boolean;
 }
 
 export const emptyFilters: CalendarFilters = {
   contentTypeIds: [],
   channelIds: [],
+  workspaceIds: [],
   workflowStepIds: [],
   languageIds: [],
+  lockedOnly: false,
 };
+
+/** Pseudo channel id of reusable content hub items (PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID) */
+export const contentHubChannelId = 0;
+
+/** Applied filters in total, status toggles aside (workspaces count as channel filter entries) */
+export function countFilters(filters: CalendarFilters): number {
+  return (
+    filters.contentTypeIds.length +
+    filters.channelIds.length +
+    filters.workspaceIds.length +
+    filters.workflowStepIds.length +
+    filters.languageIds.length +
+    (filters.lockedOnly ? 1 : 0)
+  );
+}
+
+/**
+ * Checking "Content hub" selects every reusable item (all workspaces); unchecking clears it and any workspaces.
+ * Either way the explicit workspace selection is dropped.
+ */
+export function toggleContentHub(
+  filters: CalendarFilters,
+  checked: boolean,
+): CalendarFilters {
+  const channelIds = filters.channelIds.filter(
+    (id) => id !== contentHubChannelId,
+  );
+  return {
+    ...filters,
+    channelIds: checked ? [contentHubChannelId, ...channelIds] : channelIds,
+    workspaceIds: [],
+  };
+}
+
+/**
+ * Toggles one workspace. While the whole content hub is selected every workspace counts as checked, so
+ * unchecking one selects the others. Checking the last unchecked workspace selects the whole content hub instead;
+ * unchecking the last checked one clears the content hub selection.
+ */
+export function toggleWorkspace(
+  filters: CalendarFilters,
+  workspaceId: number,
+  checked: boolean,
+  allWorkspaceIds: number[],
+): CalendarFilters {
+  const hubSelected = filters.channelIds.includes(contentHubChannelId);
+  const current = new Set(hubSelected ? allWorkspaceIds : filters.workspaceIds);
+  if (checked) {
+    current.add(workspaceId);
+  } else {
+    current.delete(workspaceId);
+  }
+  const next = allWorkspaceIds.filter((id) => current.has(id));
+
+  if (next.length === allWorkspaceIds.length) {
+    return toggleContentHub(filters, true);
+  }
+  return {
+    ...toggleContentHub(filters, false),
+    workspaceIds: next,
+  };
+}
 
 /** A browser-local day, sent to the server as instant boundaries */
 export interface CalendarDayParam {
@@ -362,6 +442,7 @@ export function groupKey(day: string, status: PublishingStatus): string {
 export interface CalendarData {
   counts: Map<string, number>;
   groups: Map<string, PublishingCalendarEvent[]>;
+  workflowStepCounts: WorkflowStepCount[];
 }
 
 export interface ItemGroup {
@@ -381,7 +462,11 @@ export function toCalendarData(result: CalendarResult): CalendarData {
     groups.set(key, list);
   });
   groups.forEach((list) => list.sort(sortByDate));
-  return { counts, groups };
+  return {
+    counts,
+    groups,
+    workflowStepCounts: result.workflowStepCounts,
+  };
 }
 
 export function appendGroupItems(
@@ -401,7 +486,22 @@ export function appendGroupItems(
   groups.set(key, merged);
   const counts = new Map(data.counts);
   counts.set(key, result.total);
-  return { counts, groups };
+  return { counts, groups, workflowStepCounts: data.workflowStepCounts };
+}
+
+/** Workflow step entry counts summed over the given days (same range as the status totals) */
+export function getWorkflowStepTotals(
+  data: CalendarData,
+  dayKeys: string[],
+): Map<number, number> {
+  const days = new Set(dayKeys);
+  const totals = new Map<number, number>();
+  data.workflowStepCounts
+    .filter((c) => days.has(c.day))
+    .forEach((c) =>
+      totals.set(c.stepId, (totals.get(c.stepId) ?? 0) + c.count),
+    );
+  return totals;
 }
 
 export function getCount(

@@ -24,7 +24,12 @@ export interface FilterOptionGroup {
 }
 
 export type FilterSectionKey =
-  "status" | "workflow-step" | "content-type" | "language" | "channel";
+  | "status"
+  | "locked"
+  | "workflow-step"
+  | "content-type"
+  | "language"
+  | "channel";
 
 /** Expand/collapse wiring shared by every filter section */
 export interface FilterSectionToggleProps {
@@ -136,13 +141,16 @@ export const FilterSection = ({
 interface OptionItemProps {
   option: FilterOption;
   checked: boolean;
+  /** Some, not all, of the option's sub-options are checked */
+  indeterminate?: boolean;
   OnToggle: (id: number, checked: boolean) => void;
   testId: string;
 }
 
-const OptionItem = ({
+export const OptionItem = ({
   option,
   checked,
+  indeterminate = false,
   OnToggle: onToggle,
   testId,
 }: OptionItemProps) => (
@@ -150,10 +158,12 @@ const OptionItem = ({
     className="publishing-calendar__select-option"
     data-testid={`${testId}-option`}
     data-id={option.id}
+    data-checked={indeterminate ? "mixed" : String(checked)}
   >
     <Checkbox
       label={option.name}
-      checked={checked}
+      checked={indeterminate ? undefined : checked}
+      indetermined={indeterminate}
       onChange={(_, value) => {
         onToggle(option.id, value);
       }}

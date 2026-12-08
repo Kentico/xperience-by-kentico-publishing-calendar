@@ -43,3 +43,5 @@ Research (2026-12-07, Xperience 31.11.0): `research-workspace-filter.md`, `resea
 ## Slice log
 
 - 2026-12-07: research done; decisions recorded.
+- 2026-12-08: slice 1 (role-based visibility) built: per-request access scope, SQL visibility predicate in `Events` CTE, scoped channel/content type/workflow options, per-request workflow step counts; unit + DB integration (`DancingGoatDatabase`) + e2e restricted user tests.
+- 2026-12-08: slice 2 built: workspace filter under the content hub channel option (channel OR group, scoped options, hub/workspace checkbox interaction in STATUS) and "Only locked items" (setting-gated via `ISettingsService`); unit + e2e tests, DancingGoat content lock endpoint, filter panel screenshot.

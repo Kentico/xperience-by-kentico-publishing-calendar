@@ -6,17 +6,22 @@ namespace Kentico.Xperience.Labs.PublishingCalendar.Tests;
 
 public class PublishingCalendarDataSourceTests
 {
+    private static readonly PublishingCalendarAccessScope administrator = PublishingCalendarAccessScope.Administrator;
+
+    private static PublishingCalendarAccessScope Scope(int[] workspaceIds, int[] channelIds, int[] aclChannelIds) =>
+        new(42, false, workspaceIds, channelIds, aclChannelIds);
+
     [Test]
     public void BuildFilterClause_No_Filters_Returns_Empty() => Assert.Multiple(() =>
                                                                      {
-                                                                         Assert.That(PublishingCalendarDataSource.BuildFilterClause(null), Is.Empty);
-                                                                         Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, [], null)), Is.Empty);
+                                                                         Assert.That(PublishingCalendarDataSource.BuildFilterClause(null, administrator), Is.Empty);
+                                                                         Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, [], null), administrator), Is.Empty);
                                                                      });
 
     [Test]
     public void BuildFilterClause_ContentTypes_Distinct_Ids()
     {
-        string clause = PublishingCalendarDataSource.BuildFilterClause(new([3, 1, 3], null, null));
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new([3, 1, 3], null, null), administrator);
 
         Assert.That(clause, Is.EqualTo(" AND ci.ContentItemContentTypeID IN (3,1)"));
     }
@@ -25,7 +30,7 @@ public class PublishingCalendarDataSourceTests
     public void BuildFilterClause_Channels_Includes_Content_Hub_As_Null_Channel()
     {
         string clause = PublishingCalendarDataSource.BuildFilterClause(
-            new(null, [5, PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID], null));
+            new(null, [5, PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID], null), administrator);
 
         Assert.That(clause, Is.EqualTo(" AND (ci.ContentItemChannelID IN (5) OR ci.ContentItemChannelID IS NULL)"));
     }
@@ -34,15 +39,102 @@ public class PublishingCalendarDataSourceTests
     public void BuildFilterClause_Only_Content_Hub_Channel()
     {
         string clause = PublishingCalendarDataSource.BuildFilterClause(
-            new(null, [PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID], null));
+            new(null, [PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID], null), administrator);
 
         Assert.That(clause, Is.EqualTo(" AND (ci.ContentItemChannelID IS NULL)"));
     }
 
     [Test]
+    public void BuildFilterClause_Workspaces_Narrow_Only_Content_Hub_Items()
+    {
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new(null, [5], null, WorkspaceIds: [3, 2, 3]), administrator);
+
+        Assert.That(clause, Is.EqualTo(
+            " AND (ci.ContentItemChannelID IN (5) OR (ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (3,2)))"));
+    }
+
+    [Test]
+    public void BuildFilterClause_Workspaces_Without_Channels()
+    {
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, WorkspaceIds: [4]), administrator);
+
+        Assert.That(clause, Is.EqualTo(" AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (4)))"));
+    }
+
+    [Test]
+    public void BuildFilterClause_Whole_Content_Hub_Ignores_Workspaces()
+    {
+        string clause = PublishingCalendarDataSource.BuildFilterClause(
+            new(null, [PublishingCalendarChannelOption.CONTENT_HUB_CHANNEL_ID], null, WorkspaceIds: [4]), administrator);
+
+        Assert.That(clause, Is.EqualTo(" AND (ci.ContentItemChannelID IS NULL)"));
+    }
+
+    [Test]
+    public void BuildFilterClause_Empty_Workspaces_Returns_Empty() =>
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, WorkspaceIds: []), administrator), Is.Empty);
+
+    [Test]
+    public void BuildFilterClause_Workspaces_Then_Visibility()
+    {
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, WorkspaceIds: [4]), Scope([4], [], []));
+
+        Assert.That(clause, Is.EqualTo(
+            " AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (4)))"
+            + " AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (4)))"));
+    }
+
+    [Test]
+    public void BuildFilterClause_Locked_Only() => Assert.Multiple(() =>
+    {
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, LockedOnly: true), administrator),
+            Is.EqualTo(" AND lm.ContentItemLanguageMetadataLockedByUserID IS NOT NULL"));
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new([1], null, null, LockedOnly: true), administrator),
+            Is.EqualTo(" AND ci.ContentItemContentTypeID IN (1) AND lm.ContentItemLanguageMetadataLockedByUserID IS NOT NULL"));
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, LockedOnly: false), administrator), Is.Empty);
+    });
+
+    [Test]
+    public void ApplyContentLocking_Drops_Locked_Only_When_Off()
+    {
+        var filters = new PublishingCalendarFilters([1], null, null, LockedOnly: true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(PublishingCalendarDataSource.ApplyContentLocking(filters, true), Is.SameAs(filters));
+            Assert.That(PublishingCalendarDataSource.ApplyContentLocking(filters, false), Is.EqualTo(filters with { LockedOnly = false }));
+            Assert.That(PublishingCalendarDataSource.ApplyContentLocking(null, false), Is.Null);
+            Assert.That(PublishingCalendarDataSource.BuildFilterClause(PublishingCalendarDataSource.ApplyContentLocking(filters, false), administrator),
+                Does.Not.Contain("LockedByUserID"));
+        });
+    }
+
+    [Test]
+    public void BuildWorkflowStepCountsQuery_Follows_Workspace_And_Locked_Filters()
+    {
+        string query = PublishingCalendarDataSource.BuildWorkflowStepCountsQuery(
+            [Day(0)], new(null, null, [7], WorkspaceIds: [4], LockedOnly: true), administrator);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(query, Does.Contain("ci.ContentItemWorkspaceID IN (4)"));
+            Assert.That(query, Does.Contain("LockedByUserID IS NOT NULL"));
+            Assert.That(query, Does.Not.Contain("ContentWorkflowStepID IN (7)"));
+        });
+    }
+
+    [Test]
+    public void BuildWorkspaceOptionsWhere_Follows_Scope() => Assert.Multiple(() =>
+    {
+        Assert.That(PublishingCalendarDataSource.BuildWorkspaceOptionsWhere(administrator), Is.Empty);
+        Assert.That(PublishingCalendarDataSource.BuildWorkspaceOptionsWhere(Scope([], [1], [])), Is.EqualTo("WHERE 1 = 0"));
+        Assert.That(PublishingCalendarDataSource.BuildWorkspaceOptionsWhere(Scope([2, 5], [], [])), Is.EqualTo("WHERE WorkspaceID IN (2,5)"));
+    });
+
+    [Test]
     public void BuildFilterClause_Combines_Filters_With_And()
     {
-        string clause = PublishingCalendarDataSource.BuildFilterClause(new([1], [2], [7, 8]));
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new([1], [2], [7, 8]), administrator);
 
         Assert.That(clause, Is.EqualTo(
             " AND ci.ContentItemContentTypeID IN (1)"
@@ -53,19 +145,19 @@ public class PublishingCalendarDataSourceTests
     [Test]
     public void BuildFilterClause_Languages_Distinct_Ids()
     {
-        string clause = PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, [2, 1, 2]));
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, [2, 1, 2]), administrator);
 
         Assert.That(clause, Is.EqualTo(" AND lm.ContentItemLanguageMetadataContentLanguageID IN (2,1)"));
     }
 
     [Test]
     public void BuildFilterClause_Empty_Languages_Returns_Empty() =>
-        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, [])), Is.Empty);
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(new(null, null, null, []), administrator), Is.Empty);
 
     [Test]
     public void BuildFilterClause_Combines_Language_With_Other_Filters()
     {
-        string clause = PublishingCalendarDataSource.BuildFilterClause(new([1], [2], null, [3]));
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new([1], [2], null, [3]), administrator);
 
         Assert.That(clause, Is.EqualTo(
             " AND ci.ContentItemContentTypeID IN (1)"
@@ -82,7 +174,7 @@ public class PublishingCalendarDataSourceTests
             new("2026-11-02", DateTimeOffset.Parse("2026-11-02T00:00:00Z", CultureInfo.InvariantCulture), DateTimeOffset.Parse("2026-11-03T00:00:00Z", CultureInfo.InvariantCulture)),
         ];
 
-        string cte = PublishingCalendarDataSource.BuildEventsCte(days, new([4], null, null));
+        string cte = PublishingCalendarDataSource.BuildEventsCte(days, new([4], null, null), administrator);
 
         Assert.Multiple(() =>
         {
@@ -103,7 +195,7 @@ public class PublishingCalendarDataSourceTests
             new("2026-11-01", start, start.AddDays(1)),
         ];
 
-        var parameters = PublishingCalendarDataSource.CreateBaseParameters(days);
+        var parameters = PublishingCalendarDataSource.CreateBaseParameters(days, administrator);
         object? Value(string name) => parameters.Single(p => p.Name == name).Value;
 
         Assert.Multiple(() =>
@@ -201,6 +293,131 @@ public class PublishingCalendarDataSourceTests
             Assert.That(PublishingCalendarDataSource.AreFiltersValid(new(max, max, max, max)), Is.True);
             Assert.That(PublishingCalendarDataSource.AreFiltersValid(new(null, null, null, tooMany)), Is.False);
             Assert.That(PublishingCalendarDataSource.AreFiltersValid(new(null, tooMany, null)), Is.False);
+            Assert.That(PublishingCalendarDataSource.AreFiltersValid(new(null, null, null, null, max)), Is.True);
+            Assert.That(PublishingCalendarDataSource.AreFiltersValid(new(null, null, null, null, tooMany)), Is.False);
+        });
+    }
+
+    [Test]
+    public void BuildVisibilityClause_Administrator_Returns_Empty() => Assert.Multiple(() =>
+    {
+        Assert.That(PublishingCalendarDataSource.BuildVisibilityClause(administrator), Is.Empty);
+        Assert.That(PublishingCalendarDataSource.BuildChannelOptionsWhere(administrator), Is.Empty);
+    });
+
+    [Test]
+    public void BuildVisibilityClause_No_Permissions_Matches_Nothing() => Assert.Multiple(() =>
+    {
+        var scope = Scope([], [], []);
+
+        Assert.That(PublishingCalendarDataSource.BuildVisibilityClause(scope), Is.EqualTo(" AND 1 = 0"));
+        Assert.That(PublishingCalendarDataSource.BuildChannelOptionsWhere(scope), Is.EqualTo("WHERE 1 = 0"));
+        Assert.That(PublishingCalendarDataSource.BuildFilterClause(null, scope), Is.EqualTo(" AND 1 = 0"));
+    });
+
+    [Test]
+    public void BuildVisibilityClause_Workspaces_Only_Reusable_Items()
+    {
+        string clause = PublishingCalendarDataSource.BuildVisibilityClause(Scope([3, 1], [], []));
+
+        Assert.That(clause, Is.EqualTo(" AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (3,1)))"));
+    }
+
+    [Test]
+    public void BuildVisibilityClause_Full_Channels_Without_Acl()
+    {
+        string clause = PublishingCalendarDataSource.BuildVisibilityClause(Scope([], [1, 2], []));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(clause, Is.EqualTo(" AND (ci.ContentItemChannelID IN (1,2))"));
+            Assert.That(clause, Does.Not.Contain("@UserID"));
+        });
+    }
+
+    [Test]
+    public void BuildVisibilityClause_Mixed_Sets_Or_Branches_With_Acl_Check()
+    {
+        string clause = PublishingCalendarDataSource.BuildVisibilityClause(Scope([4], [1], [2]));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(clause, Does.StartWith(
+                " AND ((ci.ContentItemChannelID IS NULL AND ci.ContentItemWorkspaceID IN (4))"
+                + " OR ci.ContentItemChannelID IN (1)"
+                + " OR (ci.ContentItemChannelID IN (2) AND EXISTS ("));
+            Assert.That(clause, Does.Contain(PublishingCalendarDataSource.WEB_PAGE_ACL_EXISTS));
+            Assert.That(clause, Does.Contain("aclur.UserID = @UserID"));
+            Assert.That(clause, Does.Contain("= @WebPageAclPermission"));
+            Assert.That(clause, Does.EndWith(")))"));
+            Assert.That(clause, Does.Not.Contain("IN ()"));
+        });
+    }
+
+    [Test]
+    public void BuildFilterClause_Appends_Visibility_After_Filters()
+    {
+        string clause = PublishingCalendarDataSource.BuildFilterClause(new([1], null, null), Scope([], [5], []));
+
+        Assert.That(clause, Is.EqualTo(" AND ci.ContentItemContentTypeID IN (1) AND (ci.ContentItemChannelID IN (5))"));
+    }
+
+    [Test]
+    public void BuildChannelOptionsWhere_Lists_Full_And_Acl_Channels() =>
+        Assert.That(PublishingCalendarDataSource.BuildChannelOptionsWhere(Scope([1], [3], [2, 3])), Is.EqualTo("WHERE ChannelID IN (3,2)"));
+
+    [Test]
+    public void AddScopeParameters_User_And_Display_Permission_For_Non_Administrators() => Assert.Multiple(() =>
+    {
+        var adminParameters = new CMS.DataEngine.QueryDataParameters();
+        PublishingCalendarDataSource.AddScopeParameters(adminParameters, administrator);
+        var user = new CMS.DataEngine.QueryDataParameters();
+        PublishingCalendarDataSource.AddScopeParameters(user, Scope([], [], [1]));
+
+        Assert.That(adminParameters, Is.Empty);
+        Assert.That(user.Single(p => p.Name == "@UserID").Value, Is.EqualTo(42));
+        Assert.That(user.Single(p => p.Name == "@WebPageAclPermission").Value, Is.EqualTo("Display"));
+    });
+
+    [Test]
+    public void BuildWorkflowStepCountsQuery_Ignores_Step_Filter_Keeps_Others_And_Scope()
+    {
+        PublishingCalendarDay[] days = [Day(0)];
+
+        string query = PublishingCalendarDataSource.BuildWorkflowStepCountsQuery(days, new([1], null, [7], [2]), Scope([], [5], []));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(query, Does.Contain("AND ci.ContentItemContentTypeID IN (1)"));
+            Assert.That(query, Does.Contain("AND lm.ContentItemLanguageMetadataContentLanguageID IN (2)"));
+            Assert.That(query, Does.Contain("AND (ci.ContentItemChannelID IN (5))"));
+            Assert.That(query, Does.Not.Contain("ContentWorkflowStepID IN (7)"));
+            Assert.That(query, Does.Contain("GROUP BY DayKey, WorkflowStepID"));
+        });
+    }
+
+    [Test]
+    public void AccessScope_FromPermissions_Maps_Channel_Kinds()
+    {
+        var scope = PublishingCalendarAccessScope.FromPermissions(7,
+        [
+            (1, "Website", "View"),
+            (2, "Website", "View"),
+            (2, "Website", "ManagePermissions"),
+            (3, "Website", "ManagePermissions"),
+            (4, "Email", "View"),
+            (5, "Headless", "View"),
+            (6, "Email", "Create"),
+            (8, "Commerce", "View"),
+        ], [9, 9, 2]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(scope.IsAdministrator, Is.False);
+            Assert.That(scope.UserId, Is.EqualTo(7));
+            Assert.That(scope.ChannelIds, Is.EqualTo(new[] { 2, 3, 4, 5 }));
+            Assert.That(scope.AclChannelIds, Is.EqualTo(new[] { 1 }));
+            Assert.That(scope.WorkspaceIds, Is.EqualTo(new[] { 2, 9 }));
         });
     }
 

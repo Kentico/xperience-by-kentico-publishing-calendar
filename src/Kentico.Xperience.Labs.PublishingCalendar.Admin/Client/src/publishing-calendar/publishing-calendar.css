@@ -425,6 +425,13 @@
   list-style: none;
 }
 
+/* Sub-options of one option (content hub > workspaces), indented under its checkbox */
+.publishing-calendar__option-sublist {
+  margin: 0;
+  padding: 0 0 0 var(--spacing-xl, 24px);
+  list-style: none;
+}
+
 .publishing-calendar__filter-hint {
   margin: 0 var(--spacing-xs, 4px) var(--spacing-xs, 4px);
   color: var(--color-text-hint);

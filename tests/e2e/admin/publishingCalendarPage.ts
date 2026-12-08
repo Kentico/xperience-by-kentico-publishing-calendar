@@ -10,7 +10,12 @@ const calendarPageSlug = "calendar";
 export type PublishingCalendarView = "month" | "week" | "agenda";
 
 export type PublishingCalendarFilterSection =
-  "status" | "workflow-step" | "content-type" | "language" | "channel";
+  | "status"
+  | "locked"
+  | "workflow-step"
+  | "content-type"
+  | "language"
+  | "channel";
 
 export class PublishingCalendarPage {
   constructor(private readonly page: Page) {}
@@ -93,6 +98,32 @@ export class PublishingCalendarPage {
   }
 
   /**
+   * Workflow step option counts (by step id) summed over the previous, current, and next month. Counts
+   * follow the shown range like the legend totals, and the demo data's items can fall in an adjacent month.
+   */
+  async workflowStepCountsAroundToday(): Promise<Map<string, number>> {
+    const totals = new Map<string, number>();
+    for (const offset of [-1, 1, 1]) {
+      await this.navigate(offset);
+      for (const option of await this.workflowStepFilter()
+        .getByTestId("publishing-calendar-workflow-step-filter-option")
+        .all()) {
+        const id = (await option.getAttribute("data-id")) ?? "";
+        const count = Number(
+          await option
+            .getByTestId(
+              "publishing-calendar-workflow-step-filter-option-count",
+            )
+            .textContent(),
+        );
+        totals.set(id, (totals.get(id) ?? 0) + count);
+      }
+    }
+    await this.navigate(-1);
+    return totals;
+  }
+
+  /**
    * First month-cell badge of a status with more than `minCount` items, in the current month or, failing
    * that, the previous one (the demo data's busy day is two days before today).
    * Returns the cell's total badge instead when the cell is compact. When it moves to the previous month, the view stays there.
@@ -158,8 +189,34 @@ export class PublishingCalendarPage {
     return this.page.getByTestId("publishing-calendar-language-filter");
   }
 
+  /** Channels; the content hub option (data-id 0) lists the user's workspaces under it when there are several. */
   channelFilter(): Locator {
     return this.page.getByTestId("publishing-calendar-channel-filter");
+  }
+
+  /** A channel option by id (0 = content hub); data-checked is "true", "false", or "mixed". */
+  channelOption(id: number): Locator {
+    return this.channelFilter().locator(
+      `[data-testid="publishing-calendar-channel-filter-option"][data-id="${id}"]`,
+    );
+  }
+
+  /** Workspace options under the content hub channel option. */
+  workspaceOptions(): Locator {
+    return this.channelFilter().getByTestId(
+      "publishing-calendar-channel-filter-workspace-option",
+    );
+  }
+
+  /** "Only locked items" section body; rendered only while content locking is on. */
+  lockedFilter(): Locator {
+    return this.page.getByTestId("publishing-calendar-locked-filter");
+  }
+
+  /** Clicks an option's checkbox label (channel, workspace, or the locked checkbox row) and waits for the reload. */
+  async clickOption(option: Locator): Promise<void> {
+    await option.locator("label").first().click();
+    await this.waitForLoad();
   }
 
   /** Grouped by workflow; hidden when no workflows exist. */
@@ -236,7 +293,7 @@ export class PublishingCalendarPage {
     await this.waitForLoad();
   }
 
-  /** Left filter panel (status toggles, content type, channel, workflow step). */
+  /** Left filter panel (status toggles, locked, workflow step, content type, language, channel + workspaces). */
   filterPanel(): Locator {
     return this.page.getByTestId("publishing-calendar-filters");
   }

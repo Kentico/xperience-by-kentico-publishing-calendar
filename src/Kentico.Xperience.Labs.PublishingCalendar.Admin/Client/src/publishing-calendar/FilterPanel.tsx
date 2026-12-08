@@ -2,6 +2,7 @@ import {
   Button,
   ButtonColor,
   ButtonSize,
+  Checkbox,
   Icon,
   Paper,
   type TestId,
@@ -12,6 +13,7 @@ import {
   type PublishingStatus,
   statusDefinitions,
 } from "./calendarModel";
+import { ChannelFilter } from "./ChannelFilter";
 import {
   type FilterOption,
   type FilterOptionGroup,
@@ -23,9 +25,10 @@ import {
 
 const panelId = "publishing-calendar-filters-content";
 
-/** Status starts expanded; the longer option lists start collapsed */
+/** Status and the one-checkbox locked section start expanded; the longer option lists start collapsed */
 const defaultExpandedSections: ReadonlySet<FilterSectionKey> = new Set([
   "status",
+  "locked",
 ]);
 
 interface FilterPanelProps {
@@ -37,14 +40,21 @@ interface FilterPanelProps {
   contentTypeOptions: FilterOption[];
   languageOptions: FilterOption[];
   channelOptions: FilterOption[];
+  /** Listed under the content hub channel option; empty when there is at most one */
+  workspaceOptions: FilterOption[];
   workflowStepGroups: FilterOptionGroup[];
+  /** Content locking setting: the locked section shows only when on */
+  contentLockingEnabled: boolean;
   OnToggleCollapsed: () => void;
   OnToggleStatus: (status: PublishingStatus) => void;
   OnChangeFilters: (filters: CalendarFilters) => void;
   OnClear: () => void;
 }
 
-/** Collapsible left panel of collapsible sections: status, workflow step, content type, language, channel */
+/**
+ * Collapsible left panel of collapsible sections: status, locked (when content locking is on), workflow step,
+ * content type, language, channel (with workspaces under the content hub)
+ */
 export const FilterPanel = ({
   collapsed,
   activeCount,
@@ -54,7 +64,9 @@ export const FilterPanel = ({
   contentTypeOptions,
   languageOptions,
   channelOptions,
+  workspaceOptions,
   workflowStepGroups,
+  contentLockingEnabled,
   OnToggleCollapsed: onToggleCollapsed,
   OnToggleStatus: onToggleStatus,
   OnChangeFilters: onChangeFilters,
@@ -173,6 +185,31 @@ export const FilterPanel = ({
             </div>
           </FilterSection>
 
+          {contentLockingEnabled && (
+            <FilterSection
+              {...sectionToggle("locked")}
+              label="Locking"
+              appliedCount={filters.lockedOnly ? 1 : 0}
+              OnClear={() => {
+                onChangeFilters({ ...filters, lockedOnly: false });
+              }}
+              bodyTestId="publishing-calendar-locked-filter"
+            >
+              <div className="publishing-calendar__select-option">
+                <Checkbox
+                  label="Only locked items"
+                  checked={filters.lockedOnly}
+                  onChange={(_, value) => {
+                    onChangeFilters({ ...filters, lockedOnly: value });
+                  }}
+                />
+                <span className="publishing-calendar__select-option-meta">
+                  <Icon name="xp-lock" />
+                </span>
+              </div>
+            </FilterSection>
+          )}
+
           {workflowStepGroups.length > 0 && (
             <GroupedMultiSelectFilter
               {...sectionToggle("workflow-step")}
@@ -208,14 +245,12 @@ export const FilterPanel = ({
             }}
             testId="publishing-calendar-language-filter"
           />
-          <MultiSelectFilter
+          <ChannelFilter
             {...sectionToggle("channel")}
-            label="Channel"
-            options={channelOptions}
-            selectedIds={filters.channelIds}
-            OnChange={(ids) => {
-              onChangeFilters({ ...filters, channelIds: ids });
-            }}
+            channelOptions={channelOptions}
+            workspaceOptions={workspaceOptions}
+            filters={filters}
+            OnChangeFilters={onChangeFilters}
             testId="publishing-calendar-channel-filter"
           />
         </div>
