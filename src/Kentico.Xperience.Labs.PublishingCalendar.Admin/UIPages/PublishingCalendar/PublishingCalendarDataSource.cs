@@ -395,27 +395,15 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
     /// <summary>
     /// Workflows with their steps (step order). Final steps are only listed when a variant the user can see is in them;
     /// workflows without listed steps are omitted. Counts come per request with <see cref="LoadCalendar"/>.
+    /// Non-administrators only get workflows that apply to a content type in <paramref name="visibleContentTypeIds"/>
+    /// (the user's content type options), so workflow names don't leak and no extra item scan is needed.
     /// </summary>
-    public static async Task<IReadOnlyList<PublishingCalendarWorkflowOption>> LoadWorkflowOptions(PublishingCalendarAccessScope scope, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<PublishingCalendarWorkflowOption>> LoadWorkflowOptions(
+        PublishingCalendarAccessScope scope,
+        IEnumerable<int> visibleContentTypeIds,
+        CancellationToken cancellationToken)
     {
-        string query = $"""
-            SELECT
-                w.ContentWorkflowID,
-                w.ContentWorkflowDisplayName,
-                s.ContentWorkflowStepID,
-                s.ContentWorkflowStepDisplayName,
-                s.ContentWorkflowStepIconClass
-            FROM CMS_ContentWorkflow w
-            INNER JOIN CMS_ContentWorkflowStep s
-                ON s.ContentWorkflowStepWorkflowID = w.ContentWorkflowID
-            WHERE s.ContentWorkflowStepType <> @FinalWorkflowStep OR EXISTS (
-                SELECT 1
-                FROM CMS_ContentItemLanguageMetadata lm
-                INNER JOIN CMS_ContentItem ci
-                    ON lm.ContentItemLanguageMetadataContentItemID = ci.ContentItemID
-                WHERE lm.ContentItemLanguageMetadataContentWorkflowStepID = s.ContentWorkflowStepID{BuildVisibilityClause(scope)})
-            ORDER BY w.ContentWorkflowDisplayName, w.ContentWorkflowID, s.ContentWorkflowStepOrder
-            """;
+        string query = BuildWorkflowOptionsQuery(scope, visibleContentTypeIds);
 
         var parameters = new QueryDataParameters
         {
@@ -443,9 +431,51 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
         return [.. workflows.Select(w => new PublishingCalendarWorkflowOption(w.Id, w.Name, w.Steps))];
     }
 
+    internal static string BuildWorkflowOptionsQuery(PublishingCalendarAccessScope scope, IEnumerable<int> visibleContentTypeIds) => $"""
+            SELECT
+                w.ContentWorkflowID,
+                w.ContentWorkflowDisplayName,
+                s.ContentWorkflowStepID,
+                s.ContentWorkflowStepDisplayName,
+                s.ContentWorkflowStepIconClass
+            FROM CMS_ContentWorkflow w
+            INNER JOIN CMS_ContentWorkflowStep s
+                ON s.ContentWorkflowStepWorkflowID = w.ContentWorkflowID
+            WHERE (s.ContentWorkflowStepType <> @FinalWorkflowStep OR EXISTS (
+                SELECT 1
+                FROM CMS_ContentItemLanguageMetadata lm
+                INNER JOIN CMS_ContentItem ci
+                    ON lm.ContentItemLanguageMetadataContentItemID = ci.ContentItemID
+                WHERE lm.ContentItemLanguageMetadataContentWorkflowStepID = s.ContentWorkflowStepID{BuildVisibilityClause(scope)})){BuildWorkflowContentTypeClause(scope, visibleContentTypeIds)}
+            ORDER BY w.ContentWorkflowDisplayName, w.ContentWorkflowID, s.ContentWorkflowStepOrder
+            """;
+
+    /// <summary>Administrators: none. Others: the workflow applies to one of the visible content types; none → <c>1 = 0</c>.</summary>
+    internal static string BuildWorkflowContentTypeClause(PublishingCalendarAccessScope scope, IEnumerable<int> visibleContentTypeIds)
+    {
+        if (scope.IsAdministrator)
+        {
+            return "";
+        }
+
+        int[] ids = [.. visibleContentTypeIds.Distinct()];
+
+        return ids.Length == 0
+            ? " AND 1 = 0"
+            : $"""
+
+                AND EXISTS (
+                    SELECT 1
+                    FROM CMS_ContentWorkflowContentType wct
+                    WHERE wct.ContentWorkflowContentTypeContentWorkflowID = w.ContentWorkflowID
+                        AND wct.ContentWorkflowContentTypeContentTypeID IN ({JoinIds(ids)}))
+            """;
+    }
+
     /// <summary>
-    /// Client days the queries accept: non-null, keyed, at most <see cref="MaxDayLength"/> long, within
-    /// <see cref="MinDate"/>..<see cref="MaxDate"/>, unique keys, at most <see cref="MAX_DAYS"/>.
+    /// Client days the queries accept: non-null, keyed <c>yyyy-MM-dd</c> (keys are echoed in every row, so no
+    /// free-form strings), at most <see cref="MaxDayLength"/> long, within <see cref="MinDate"/>..<see cref="MaxDate"/>,
+    /// unique keys, at most <see cref="MAX_DAYS"/>.
     /// Returns no days when the whole range is longer than <see cref="MAX_DAYS"/> days, so one request
     /// can't make the queries scan far more than a calendar view needs.
     /// </summary>
@@ -453,7 +483,7 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
     {
         PublishingCalendarDay[] valid = [.. (days ?? [])
             .OfType<PublishingCalendarDay>()
-            .Where(d => !string.IsNullOrEmpty(d.Key)
+            .Where(d => IsDayKey(d.Key)
                 && d.Start >= MinDate
                 && d.End <= MaxDate
                 && d.End > d.Start
@@ -468,6 +498,9 @@ internal class PublishingCalendarDataSource(IPageLinkGenerator pageLinkGenerator
 
         return valid;
     }
+
+    private static bool IsDayKey(string? key) =>
+        key is { Length: 10 } && DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
     /// <summary>Each filter list is at most <see cref="MAX_FILTER_IDS"/> IDs.</summary>
     internal static bool AreFiltersValid(PublishingCalendarFilters? filters) =>

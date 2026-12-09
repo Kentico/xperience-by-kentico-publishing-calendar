@@ -52,7 +52,7 @@ internal class PublishingCalendarPage(
         properties.Channels = await PublishingCalendarDataSource.LoadChannelOptions(scope, CancellationToken.None);
         properties.Workspaces = await PublishingCalendarDataSource.LoadWorkspaceOptions(scope, CancellationToken.None);
         properties.Languages = await PublishingCalendarDataSource.LoadLanguageOptions(CancellationToken.None);
-        properties.Workflows = await PublishingCalendarDataSource.LoadWorkflowOptions(scope, CancellationToken.None);
+        properties.Workflows = await PublishingCalendarDataSource.LoadWorkflowOptions(scope, properties.ContentTypes.Select(t => t.Id), CancellationToken.None);
         properties.ContentLockingEnabled = IsContentLockingEnabled();
 
         return properties;

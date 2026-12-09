@@ -228,6 +228,36 @@ public class AccessScopeDatabaseTests
             SELECT @UserID;
             """, transaction, new() { { "@RoleName", roleName } });
 
+    [Test]
+    public async Task Workflow_Options_Follow_Visible_Content_Types()
+    {
+        // Each workflow's own content types list that workflow and no other workflow scoped only to other types
+        var workflowTypes = await ReadRows("""
+            SELECT ContentWorkflowContentTypeContentWorkflowID, ContentWorkflowContentTypeContentTypeID
+            FROM CMS_ContentWorkflowContentType
+            """, [], r => (WorkflowId: r.GetInt32(0), TypeId: r.GetInt32(1)));
+        Assume.That(workflowTypes, Is.Not.Empty, "DancingGoat has workflows scoped to content types");
+
+        var scope = new PublishingCalendarAccessScope(0, false, [], [], []);
+
+        foreach (var workflow in workflowTypes.GroupBy(t => t.WorkflowId))
+        {
+            int[] typeIds = [.. workflow.Select(t => t.TypeId)];
+            int[] expected = [.. workflowTypes.Where(t => typeIds.Contains(t.TypeId)).Select(t => t.WorkflowId).Distinct().Order()];
+
+            var parameters = new QueryDataParameters { { "@FinalWorkflowStep", 4 } };
+            PublishingCalendarDataSource.AddScopeParameters(parameters, scope);
+            int[] actual = [.. (await ReadRows(PublishingCalendarDataSource.BuildWorkflowOptionsQuery(scope, typeIds), parameters, r => r.GetInt32(0)))
+                .Distinct().Order()];
+
+            Assert.That(actual, Is.EqualTo(expected), $"Workflow {workflow.Key}");
+        }
+
+        var none = new QueryDataParameters { { "@FinalWorkflowStep", 4 } };
+        PublishingCalendarDataSource.AddScopeParameters(none, scope);
+        Assert.That(await ReadRows(PublishingCalendarDataSource.BuildWorkflowOptionsQuery(scope, []), none, r => r.GetInt32(0)), Is.Empty);
+    }
+
     private async Task<int> Scalar(string query, SqlTransaction? transaction = null, QueryDataParameters? parameters = null)
     {
         await using var command = CreateCommand(query, transaction, parameters);
