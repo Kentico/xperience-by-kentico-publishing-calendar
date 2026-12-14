@@ -204,6 +204,18 @@ jobs:
           ./scripts/Initialize-Database.ps1 -LicenseFile $license -Configuration Release -NoContinuousIntegration
           Remove-Item $license
 
+      # Explicit tests, skipped by the build job's `dotnet test`: they guard the calendar's copies of internal
+      # Xperience permission logic, so every Xperience or package update runs them. Connection string: the one
+      # "Create database" kept in appsettings.json
+      - name: Run database tests
+        if: env.HAS_LICENSE == 'true'
+        run: |
+          dotnet test `
+            --configuration Release `
+            --no-build `
+            --no-restore `
+            --filter TestCategory=DancingGoatDatabase
+
       - name: Install Playwright
         if: env.HAS_LICENSE == 'true'
         working-directory: tests/e2e

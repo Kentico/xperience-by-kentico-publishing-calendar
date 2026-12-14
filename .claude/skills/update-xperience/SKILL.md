@@ -79,7 +79,7 @@ Then recreate the local database on the target version, from the new `Data/Templ
 ## 8. Validate
 
 1. `dotnet test --configuration Release --no-build`
-2. `dotnet test --configuration Release --no-build --filter TestCategory=DancingGoatDatabase` against the recreated local database: guards the calendar's copy of internal Xperience permission logic (channel application names, page ACL tables, page `Update` needing `Read`) and the `.Internal` `IWorkflowStepRoleArbiter` behind "Waiting on my review" (`ReviewScopeDatabaseTests` initializes Xperience in the test process). A failure means Kentico changed it: fix `PublishingCalendarAccessScope` / `BuildVisibilityClause` / `PublishingCalendarReviewScope`, don't loosen the test.
+2. `dotnet test --configuration Release --no-build --filter TestCategory=DancingGoatDatabase` against the recreated local database: guards the calendar's copy of internal Xperience permission logic (channel application names, page ACL tables, page `Update` needing `Read`) and the `.Internal` `IWorkflowStepRoleArbiter` behind "Waiting on my review" (`ReviewScopeDatabaseTests` initializes Xperience in the test process). A failure means Kentico changed it: fix `PublishingCalendarAccessScope` / `BuildVisibilityClause` / `PublishingCalendarReviewScope`, don't loosen the test. The tests find the database as `Initialize-Database.ps1` saved it (DancingGoat user secrets, else `appsettings.json`); CI's e2e job runs them too.
 3. `dotnet format --no-restore --verify-no-changes`
 4. In each `src/*/Client`: `npm run typecheck`, `npm run lint`, and `npm run format:check`
 
