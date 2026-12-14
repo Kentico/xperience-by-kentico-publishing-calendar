@@ -38,7 +38,7 @@ The admin client `.npmrc` excludes `@kentico/*` permanently: those versions chan
 
 ### Database
 
-SQL Server 2019 or newer compatible database
+SQL Server 2025 (recommended) or another version Xperience supports. Xperience 32 deprecates SQL Server 2019 and 2022; see [System requirements](https://docs.kentico.com/documentation/developers-and-admins/installation/system-requirements).
 
 - [SQL Server Linux](https://learn.microsoft.com/en-us/sql/linux/install-upgrade/setup?view=sql-server-ver15)
 
@@ -172,7 +172,15 @@ dotnet run -- --kxp-codegen --type Classes --include "KenticoLabsPublishingCalen
 - `CMSDevelopmentMode` is set for the generator process only (environment variable). Do not add it to `appsettings*.json`: DancingGoat should run like a site that installed the library.
 - `--with-provider-class False` (the default, stated explicitly): no dedicated `*InfoProvider` classes. Use the generic `IInfoProvider<TInfo>` ([database table API](https://docs.kentico.com/documentation/developers-and-admins/api/database-table-api#generic-provider-class-iinfoprovidertinfo)); customize it with `InfoProviderDecorator<TInfo>`, not a provider subclass.
 - In development mode the generator writes classes and interfaces without `partial`; the script adds it back. Running the command by hand needs the same fix.
-- Regenerating overwrites `*.generated.cs`. Put `TYPEINFO` changes in a partial class ([object type configuration](https://docs.kentico.com/documentation/developers-and-admins/customization/object-types/object-type-configuration#configure-object-types-in-a-partial-class)).
+- Regenerating overwrites `*.generated.cs`. Put changes in a partial class: see below.
+
+### Partial classes
+
+Never edit a generated file (`<Entity>Info.generated.cs`). Put everything else in a hand-written partial class next to it, `<Entity>Info.cs`; the generator does not touch it.
+
+- Set what the generator cannot produce in the partial's static constructor ([object type configuration](https://docs.kentico.com/documentation/developers-and-admins/customization/object-types/object-type-configuration#configure-object-types-in-a-partial-class)): `TYPEINFO.ContinuousIntegrationSettings.Enabled = true` (without it CI stops serializing the type) and other `ObjectTypeInfo` properties.
+- Let the module installer set what the generator does produce: set `DataClassInfo.ClassCodeGenerationSettingsInfo` (namespace, object type, GUID, code name and display name columns, hashtables) on each class, and save only when `HasChanged`. Otherwise the generator guesses; for example, it picks a `*Name` field as the code name.
+- Never put an attribute in both files. `[InfoCache]` allows one use per class, so if the partial has it, turn hashtables off in the code generation settings.
 
 ### DancingGoat's own classes
 
