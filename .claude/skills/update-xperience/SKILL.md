@@ -16,18 +16,20 @@ The DancingGoat version is never below the library minimum. Each step ends on it
 
 Run from the repository root. Done when `git status --short` is empty. If there are local changes, stop and ask the user how to proceed.
 
-The update never upgrades the local DancingGoat database in place: it upgrades a temporary copy made from the committed CI repository (step 3), and step 7 recreates the local database on the target version. With a clean working tree and Continuous Integration on, the local database holds nothing the repository lacks, so recreating it loses no work.
+The update never upgrades the local DancingGoat database in place: it upgrades a temporary copy made from the committed CI repository (step 3), and step 7 recreates the local database on the target version. With a clean working tree and Continuous Integration on, the repository holds the local objects and content, but not data Continuous Integration does not track, such as settings keys (excluded in `examples/DancingGoat/App_Data/CIRepository/repository.config`). Tell the user that step 7 drops the local database and loses that data, so they can note or export what they need. Done when the user confirms.
+
+The local connection string is DancingGoat's `ConnectionStrings:CMSConnectionString` user secret (`dotnet user-secrets list --project examples/DancingGoat`), else the one in `examples/DancingGoat/appsettings.json`. `<local database>` below is its `Initial Catalog`. Without `-ServerName`, `scripts/Initialize-Database.ps1` uses its server and login.
 
 ## 2. Pick the version
 
-Run `./.claude/skills/update-xperience/scripts/Update-Xperience.ps1 [-Version <x.y.z>] [-Libraries] -Preview`. Without `-Version` the target is the latest stable `Kentico.Xperience.Templates`. Ask the user whether to also raise the library minimum (`-Libraries`); default is no. Done when the user accepts both current → target versions. Read the Xperience changelog for breaking changes between them (<https://docs.kentico.com/changelog>) and tell the user which apply. For a new major version, also tell the user what it says about library compatibility before they choose: 32.0.0, for example, says libraries compiled against an older version can fail at run time even when their source compiles. Keeping the minimum then relies on `tests/e2e` covering the library's code paths. The changelog's system requirements (.NET, Node.js, SQL Server) can also outgrow `global.json`, the `engines` and `node-version` settings, and the SQL Server images in `.github/workflows` and the `setup-local` skill: raise them in this change.
+Run `./.claude/skills/update-xperience/scripts/Update-Xperience.ps1 [-Version <x.y.z>] [-Libraries] -Preview`. Without `-Version` the target is the latest stable `Kentico.Xperience.Templates`. Ask the user whether to also raise the library minimum (`-Libraries`); default is no. Done when the user accepts both current → target versions. Read the Xperience changelog for breaking changes between them (<https://docs.kentico.com/changelog>) and tell the user which apply. For a new major version, also tell the user what it says about library compatibility before they choose: 32.0.0, for example, says libraries compiled against an older version can fail at run time even when their source compiles. Keeping the minimum then relies on `tests/e2e` covering the library's code paths. The changelog's system requirements (.NET, Node.js, SQL Server) can also outgrow `global.json` and the `engines` and `node-version` settings: raise them in this change. The database image is the Azure SQL Database container (`:latest`, no version to raise); if the requirements stop listing Azure SQL Database, change it in `.github/workflows`, the `setup-local` skill, `examples/AppHost/AppHost.cs`, and "Database" in `docs/Contributing-Setup.md` together.
 
 ## 3. Run the update
 
-First, while DancingGoat is still on the current version, create the temporary database from the committed CI repository. Its migrations in step 7 produce the repository changes, free of local content edits:
+First, while DancingGoat is still on the current version, create the temporary database from the committed CI repository. It must exist before the packages change, because the Xperience CLI refuses to start once the package and database versions differ. Its migrations in step 7 produce the repository changes, free of local content edits:
 
 1. `dotnet build examples/DancingGoat`
-2. `./scripts/Initialize-Database.ps1 -DatabaseName <local database>-update -Recreate -SaveTo None -NoContinuousIntegration` (`<local database>`: `Initial Catalog` of the connection string in `examples/DancingGoat/appsettings.json`; add `-ServerName` / `-Username` as for the local database). A license is not needed.
+2. `./scripts/Initialize-Database.ps1 -DatabaseName <local database>-update -Recreate -SaveTo None -NoContinuousIntegration`. A license is not needed.
 
 Done when the script ends with "Database ready".
 
@@ -64,20 +66,20 @@ Build with `dotnet build --configuration Release --no-restore`. Fix every error 
 
 ## 7. Update the database and the CI repository
 
-`examples/DancingGoat/App_Data/CIRepository` is DancingGoat's committed object data; a new `Data/Template.zip` only seeds new databases. Update the temporary database from step 3 and store the result, so the repository moves to the target version. Point DancingGoat at it with `$env:ConnectionStrings__CMSConnectionString` (the `appsettings.json` connection string with `Initial Catalog=<local database>-update`; it overrides user secrets), then:
+`examples/DancingGoat/App_Data/CIRepository` is DancingGoat's committed object data; a new `Data/Template.zip` only seeds new databases. Update the temporary database from step 3 and store the result, so the repository moves to the target version. Point DancingGoat at it with `$env:ConnectionStrings__CMSConnectionString` (the local connection string from step 1 with `Initial Catalog=<local database>-update`; it overrides user secrets), then:
 
 1. `dotnet run --project examples/DancingGoat --configuration Release --no-build --no-launch-profile -- --kxp-update --skip-confirmation`
 2. `dotnet run --project examples/DancingGoat --configuration Release --no-build --no-launch-profile -- --kxp-ci-enable --format json`
 3. `dotnet run --project examples/DancingGoat --configuration Release --no-build --no-launch-profile -- --kxp-ci-store`
 
-Remove the environment variable, and drop the temporary database. Review `git status --short examples/DancingGoat/App_Data/CIRepository`: every change comes from the update's data migrations. Files that differ only in line endings are not changes: `git diff --ignore-cr-at-eol` hides them.
+Remove the environment variable, and drop the temporary database: `./scripts/Initialize-Database.ps1 -DatabaseName <local database>-update -Drop`. Review `git status --short examples/DancingGoat/App_Data/CIRepository`: every change comes from the update's data migrations. Files that differ only in line endings are not changes: `git diff --ignore-cr-at-eol` hides them.
 
-Then recreate the local database on the target version, from the new `Data/Template.zip` and the updated repository: `./scripts/Initialize-Database.ps1 -Configuration Release -Recreate -LicenseFile <path>` (the `setup-local` skill; ask the user for the license file unless `XPERIENCE_LICENSE_FILE` is set). Done when the store and the script exit 0, the temporary database is gone, and `--kxp-db-status --format json` on the local database returns `state` `Ready`.
+Then recreate the local database on the target version, from the new `Data/Template.zip` and the updated repository: `./scripts/Initialize-Database.ps1 -Configuration Release -Recreate -LicenseFile <path>`, without `-ServerName` so it targets the local connection string (the `setup-local` skill; ask the user for the license file unless `XPERIENCE_LICENSE_FILE` is set). Done when the store and both scripts exit 0, and `dotnet run --project examples/DancingGoat --configuration Release --no-build -- --kxp-db-status --format json` on the local database returns `state` `Ready`.
 
 ## 8. Validate
 
 1. `dotnet test --configuration Release --no-build`
-2. `dotnet test --configuration Release --no-build --filter TestCategory=DancingGoatDatabase` against the recreated local database: guards the calendar's copy of internal Xperience permission logic (channel application names, page ACL tables, page `Update` needing `Read`) and the `.Internal` `IWorkflowStepRoleArbiter` behind "Waiting on my review" (`ReviewScopeDatabaseTests` initializes Xperience in the test process). A failure means Kentico changed it: fix `PublishingCalendarAccessScope` / `BuildVisibilityClause` / `PublishingCalendarReviewScope`, don't loosen the test.
+2. `dotnet test --configuration Release --no-build --filter TestCategory=DancingGoatDatabase` against the recreated local database: guards the calendar's copy of internal Xperience permission logic (channel application names, page ACL tables, page `Update` needing `Read`) and the `.Internal` `IWorkflowStepRoleArbiter` behind "Waiting on my review" (`ReviewScopeDatabaseTests` initializes Xperience in the test process). A failure means Kentico changed it: fix `PublishingCalendarAccessScope` / `BuildVisibilityClause` / `PublishingCalendarReviewScope`, don't loosen the test. The tests find the database as `Initialize-Database.ps1` saved it (DancingGoat user secrets, else `appsettings.json`); CI's e2e job runs them too.
 3. `dotnet format --no-restore --verify-no-changes`
 4. In each `src/*/Client`: `npm run typecheck`, `npm run lint`, and `npm run format:check`
 

@@ -1,7 +1,7 @@
 {
   "template": "Kentico/repo-template-xperience",
-  "version": "v2.0.0",
-  "commit": "fe37357136485cde18bf26d8aa57e57284d7e0eb",
+  "version": "v2.1.0",
+  "commit": "fd42b861024077cce1fd65327cbe59a99ea6e9dc",
   "setup": {
     "family": "Labs",
     "name": "PublishingCalendar",

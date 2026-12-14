@@ -7,7 +7,7 @@ Xperience by Kentico Labs: Publishing Calendar – a Kentico Labs library that a
 This repository was created from the Kentico repository template, the starting point for Xperience by Kentico integrations, Kentico Labs projects, example projects, and community libraries. The template supplied the first commit: build and CI setup, agent skills, the DancingGoat sample, and the Aspire host. GitHub does not sync template changes afterwards; this content is now the repository's own. The `update-template` skill brings in newer template releases where they fit; `.config/template.json` records the last one adopted, the setup choices, and changes skipped on purpose. Run it every month or two, or when the user asks.
 
 - `src/` – libraries, published as the NuGet package `Kentico.Xperience.Labs.PublishingCalendar.Admin`, which extends the Xperience administration with a React client in `Client/`
-- `tests/` – NUnit unit tests; Playwright e2e tests in `tests/e2e`
+- `tests/` – NUnit unit tests; Playwright e2e tests in `tests/e2e`. Tests in category `DancingGoatDatabase` are explicit and need the local DancingGoat database: run them with `dotnet test --filter TestCategory=DancingGoatDatabase` after changing permission or visibility logic (CI's e2e job runs them)
 - `examples/DancingGoat` – Xperience sample site that uses the libraries; `examples/AppHost` – Aspire host that runs it locally
 - `docs/` – usage guide and contributor setup
 - `.agent-resources/` – agent planning docs (see below)
