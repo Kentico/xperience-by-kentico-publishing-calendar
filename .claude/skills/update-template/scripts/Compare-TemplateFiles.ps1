@@ -65,6 +65,8 @@ if ($Apply -and -not $Paths) { throw '-Apply needs -Paths: apply only the change
 $root = (git rev-parse --show-toplevel).Trim()
 $Template = (Resolve-Path $Template).Path
 if (-not $Out) { $Out = Join-Path ([IO.Path]::GetTempPath()) "template-compare-$(Get-Random)" }
+# Absolute: the setup render runs in a child process from another directory
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 if ($Out.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw '-Out must be outside the repository.' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
@@ -222,9 +224,11 @@ function Get-Random { 4242 }
 function dotnet { `$global:LASTEXITCODE = 0 }
 `$params = '$(($params | ConvertTo-Json -Compress).Replace("'", "''"))' | ConvertFrom-Json -AsHashtable
 Set-Location -LiteralPath '$($dest.Replace("'", "''"))'
+`$global:LASTEXITCODE = 0
 try { & '$($scriptPath.Replace("'", "''"))' @params *> `$null }
 catch { [Console]::Error.WriteLine(`$_); exit 2 }
-exit 0
+# The script reports some failures with exit, which sets LASTEXITCODE without throwing
+exit `$LASTEXITCODE
 "@ | Set-Content -LiteralPath $runner
     pwsh -NoProfile -NonInteractive -File $runner | Out-Null
     $failed = $LASTEXITCODE -ne 0
